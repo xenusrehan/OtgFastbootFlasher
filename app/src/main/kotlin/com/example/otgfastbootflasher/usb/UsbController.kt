@@ -115,7 +115,14 @@ class UsbController(private val app: Application) {
             pendingPermission[device.deviceName] = { granted -> if (cont.isActive) cont.resume(granted) }
             cont.invokeOnCancellation { pendingPermission.remove(device.deviceName) }
             val intent = Intent(permissionAction).setPackage(app.packageName)
-            val pi = PendingIntent.getBroadcast(app, 0, intent, PendingIntent.FLAG_MUTABLE)
+            // Use a per-device request code so permission requests for different attached devices do not
+            // accidentally share/update the same PendingIntent. UPDATE_CURRENT also keeps retries predictable.
+            val pi = PendingIntent.getBroadcast(
+                app,
+                device.deviceId,
+                intent,
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
             usbManager.requestPermission(device, pi)
         }
     }

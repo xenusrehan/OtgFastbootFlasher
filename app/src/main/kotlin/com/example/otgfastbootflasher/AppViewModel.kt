@@ -94,6 +94,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------------ connection state
     var linkKind by mutableStateOf(LinkKind.NONE); private set
     var linkLabel by mutableStateOf(""); private set
+    /** True while a USB permission request or connection handshake is in progress. */
+    var connecting by mutableStateOf(false); private set
     var usbScan by mutableStateOf(UsbScan(emptyList(), emptyList())); private set
     var statusMessage by mutableStateOf<String?>(null); private set
     var errorMessage by mutableStateOf<String?>(null)
@@ -208,26 +210,36 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun connect(candidate: UsbCandidate) {
         if (running) { errorMessage = "An operation is running; wait for it to finish."; return }
+        if (connecting) { errorMessage = "A USB connection request is already in progress."; return }
+        connecting = true
         viewModelScope.launch {
-            errorMessage = null
-            statusMessage = "Waiting for Android's USB permission prompt..."
-            val granted = usb.ensurePermission(candidate.device)
-            if (!granted) {
+            try {
+                errorMessage = null
+                statusMessage = "Waiting for Android's USB permission prompt..."
+                val granted = try {
+                    usb.ensurePermission(candidate.device)
+                } catch (e: Exception) {
+                    errorMessage = "Could not request USB permission: ${e.message ?: e.javaClass.simpleName}"
+                    return@launch
+                }
+                if (!granted) {
+                    errorMessage = "USB permission was denied. Unplug and reconnect the phone, then allow access."
+                    return@launch
+                }
+                if (candidate.kind == InterfaceKind.ADB) statusMessage = "Look at the phone: approve the USB debugging prompt if it appears."
+                else statusMessage = "Opening the device..."
+                val problem = try {
+                    withContext(io) { openLink(candidate) }
+                } catch (e: Exception) {
+                    // Anything unexpected (key storage, security exception, ...): release whatever was half-opened.
+                    try { withContext(io) { closeLink("Open failed") } } catch (_: Exception) { }
+                    "Could not open the device: ${e.message ?: e.javaClass.simpleName}"
+                }
+                if (problem != null) errorMessage = problem
+            } finally {
                 statusMessage = null
-                errorMessage = "USB permission was denied. Unplug and reconnect the phone, then allow access."
-                return@launch
+                connecting = false
             }
-            if (candidate.kind == InterfaceKind.ADB) statusMessage = "Look at the phone: approve the USB debugging prompt if it appears."
-            else statusMessage = "Opening the device..."
-            val problem = try {
-                withContext(io) { openLink(candidate) }
-            } catch (e: Exception) {
-                // Anything unexpected (key storage, security exception, ...): release whatever was half-opened.
-                try { withContext(io) { closeLink("Open failed") } } catch (_: Exception) { }
-                "Could not open the device: ${e.message ?: e.javaClass.simpleName}"
-            }
-            statusMessage = null
-            if (problem != null) errorMessage = problem
         }
     }
 

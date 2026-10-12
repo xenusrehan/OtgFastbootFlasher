@@ -27,7 +27,7 @@ fun ConnectScreen(vm: AppViewModel) {
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { vm.refreshUsb() }) { Text("Refresh") }
+            OutlinedButton(onClick = { vm.refreshUsb() }, enabled = !vm.connecting && !vm.running) { Text("Refresh") }
             if (vm.linkKind != LinkKind.NONE) OutlinedButton(onClick = { vm.disconnect() }, enabled = !vm.running) { Text("Disconnect") }
         }
 
@@ -39,7 +39,9 @@ fun ConnectScreen(vm: AppViewModel) {
             SectionCard(c.label) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     StatusPill(if (vm.linkKind != LinkKind.NONE && vm.linkLabel == c.label) "CONNECTED" else "AVAILABLE", if (vm.linkKind != LinkKind.NONE && vm.linkLabel == c.label) Tone.OK else Tone.NEUTRAL)
-                    Button(onClick = { vm.connect(c) }, enabled = !vm.running) { Text("Connect") }
+                    Button(onClick = { vm.connect(c) }, enabled = !vm.running && !vm.connecting) {
+                        Text(if (vm.connecting) "Connecting…" else "Connect")
+                    }
                 }
             }
         }
