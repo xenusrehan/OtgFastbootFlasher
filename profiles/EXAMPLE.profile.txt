@@ -1,0 +1,14 @@
+# Template only (not loaded: the file does not end in .profile). Copy to <id>.profile and edit.
+# Leave verification as "unverified" until you have followed docs/DEVICE_PROFILES.md.
+profile-format: 1
+id: example-phone
+marketing-name: Example Phone
+model: EX-1
+fastboot-product: example_codename
+verification: unverified
+flash-allowlist:
+erase-allowlist:
+critical-partitions-permitted:
+allow-unlock: false
+allow-slot-change: false
+notes: Template

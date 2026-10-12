@@ -1,0 +1,299 @@
+package com.example.otgfastbootflasher.core.operations
+
+import com.example.otgfastbootflasher.core.device.DeviceSnapshot
+import com.example.otgfastbootflasher.core.fastboot.CancelSignal
+import com.example.otgfastbootflasher.core.fastboot.FastbootActivityListener
+import com.example.otgfastbootflasher.core.fastboot.FastbootCancelledException
+import com.example.otgfastbootflasher.core.fastboot.FastbootClient
+import com.example.otgfastbootflasher.core.fastboot.FastbootIdentityReader
+import com.example.otgfastbootflasher.core.fastboot.FastbootProtocolException
+import com.example.otgfastbootflasher.core.fastboot.FastbootResult
+import com.example.otgfastbootflasher.core.firmware.Sha256
+import com.example.otgfastbootflasher.core.logging.OperationLog
+import com.example.otgfastbootflasher.core.safety.LiveState
+import com.example.otgfastbootflasher.core.safety.SafetyContext
+import com.example.otgfastbootflasher.core.safety.SafetyDecision
+import com.example.otgfastbootflasher.core.safety.SafetyPolicy
+import com.example.otgfastbootflasher.core.safety.Violation
+import com.example.otgfastbootflasher.core.safety.ViolationCode
+import com.example.otgfastbootflasher.core.transport.TransportDisconnectedException
+import com.example.otgfastbootflasher.core.transport.TransportException
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** The current USB connection. [sessionId] changes every time the device is (re)connected. */
+interface ConnectionSession {
+    val sessionId: Long
+    val isConnected: Boolean
+}
+
+/** Live events for the UI. Called on the engine's thread; implementations must hop to the UI thread themselves. */
+interface EngineListener {
+    fun onStepStarted(index: Int, step: OperationStep) {}
+    fun onPhase(index: Int, phase: String) {}
+    /** Actual bytes moved over USB (or read for verification). Never simulated. */
+    fun onProgress(index: Int, bytesDone: Long, bytesTotal: Long) {}
+    /** False once cancelling is no longer safe (the destructive command has been sent). */
+    fun onCancellableChanged(index: Int, cancellable: Boolean) {}
+    fun onDeviceMessage(index: Int, message: String) {}
+    fun onStepFinished(index: Int, outcome: StepOutcome) {}
+}
+
+data class EngineConfig(
+    val rebootDisconnectWaitMs: Long = 4_000,
+    val pollMs: Long = 100,
+    val sleep: (Long) -> Unit = { Thread.sleep(it) },
+    val clock: () -> Long = System::currentTimeMillis,
+)
+
+/**
+ * Executes an [OperationPlan] one step at a time. Before EVERY destructive step it
+ *  1. re-reads the device's identity from the device,
+ *  2. asks [SafetyPolicy] for a decision, and
+ *  3. for flashes, re-reads and re-hashes the image,
+ * and only then sends the command. The first step that is not a verified success stops the sequence.
+ *
+ * This is the only code in the project able to reach the destructive methods of [FastbootClient].
+ */
+class OperationEngine(
+    private val client: FastbootClient,
+    private val reader: FastbootIdentityReader,
+    private val session: ConnectionSession,
+    private val policy: SafetyPolicy = SafetyPolicy.standard(),
+    private val log: OperationLog? = null,
+    private val config: EngineConfig = EngineConfig(),
+) {
+    private val running = AtomicBoolean(false)
+
+    @Volatile
+    var state: OperationState = OperationState.IDLE
+        private set
+
+    private fun transition(to: OperationState) {
+        check(OperationStateMachine.canTransition(state, to)) { "Illegal state change $state -> $to" }
+        state = to
+    }
+
+    /** Returns the engine to IDLE after the UI has shown the result of a finished run. */
+    fun reset() {
+        if (state != OperationState.RUNNING) state = OperationState.IDLE
+    }
+
+    fun execute(ctx: SafetyContext, cancel: CancelSignal, listener: EngineListener = object : EngineListener {}): OperationReport {
+        check(running.compareAndSet(false, true)) { "Another operation is already running" }
+        try {
+            if (state != OperationState.IDLE) state = OperationState.IDLE // a new run implicitly acknowledges the old result
+            transition(OperationState.RUNNING)
+            val plan = ctx.plan
+            val started = config.clock()
+            val outcomes = ArrayList<StepOutcome>()
+            var requiresReconnect = false
+            log?.add("Plan ${plan.id.take(8)} started: ${plan.steps.size} step(s), hash ${plan.hash.take(12)}")
+
+            if (!plan.isExecutable) {
+                val msg = "The plan is invalid and was not run: ${plan.problems.joinToString("; ")}"
+                log?.add(msg)
+                val v = Violation(ViolationCode.INVALID_PLAN, msg)
+                plan.steps.forEachIndexed { i, s ->
+                    val o = StepOutcome(s, if (i == 0) StepStatus.BLOCKED else StepStatus.SKIPPED, if (i == 0) msg else "Not attempted", violations = if (i == 0) listOf(v) else emptyList())
+                    outcomes += o
+                }
+                if (outcomes.isEmpty()) outcomes += StepOutcome(OperationStep.Reboot(RebootTarget.NORMAL), StepStatus.BLOCKED, msg, violations = listOf(v))
+                return finish(plan, outcomes, started, requiresReconnect)
+            }
+
+            var stop = false
+            plan.steps.forEachIndexed { index, step ->
+                if (stop) {
+                    outcomes += StepOutcome(step, StepStatus.SKIPPED, "Not attempted because an earlier step did not succeed")
+                    listener.onStepFinished(index, outcomes.last())
+                    return@forEachIndexed
+                }
+                if (cancel.isCancelled()) {
+                    outcomes += StepOutcome(step, StepStatus.CANCELLED, "Cancelled before this step started; nothing was sent")
+                    listener.onStepFinished(index, outcomes.last())
+                    stop = true
+                    return@forEachIndexed
+                }
+                listener.onStepStarted(index, step)
+                listener.onCancellableChanged(index, true)
+                val outcome = try {
+                    runStep(index, step, ctx, cancel, listener)
+                } catch (e: FastbootCancelledException) {
+                    requiresReconnect = true
+                    StepOutcome(step, StepStatus.CANCELLED, e.message ?: "Cancelled")
+                }
+                if (outcome.status == StepStatus.UNCONFIRMED || outcome.message.contains("disconnect", ignoreCase = true)) requiresReconnect = true
+                // After a reboot the phone is a new device on the bus: whatever was verified before no longer holds.
+                if (step is OperationStep.Reboot && outcome.status == StepStatus.SUCCEEDED) requiresReconnect = true
+                outcomes += outcome
+                listener.onStepFinished(index, outcome)
+                log?.add("Step ${index + 1} (${step.canonical().substringBefore('|')}): ${outcome.status} - ${outcome.message}")
+                if (outcome.status != StepStatus.SUCCEEDED) stop = true
+            }
+            return finish(plan, outcomes, started, requiresReconnect)
+        } finally {
+            if (state == OperationState.RUNNING) state = OperationState.FAILED // unexpected exception: never leave RUNNING
+            running.set(false)
+        }
+    }
+
+    private fun finish(plan: OperationPlan, outcomes: List<StepOutcome>, started: Long, requiresReconnect: Boolean): OperationReport {
+        val report = OperationReport(plan.id, plan.hash, outcomes, started, config.clock(), requiresReconnect)
+        transition(OperationStateMachine.terminalFor(report.overall))
+        log?.add("Plan ${plan.id.take(8)} finished: ${report.overall}")
+        return report
+    }
+
+    // ------------------------------------------------------------------ one step
+
+    private fun runStep(index: Int, step: OperationStep, ctx: SafetyContext, cancel: CancelSignal, listener: EngineListener): StepOutcome {
+        if (!session.isConnected) {
+            return StepOutcome(step, StepStatus.FAILED, "Device disconnected before this step; sequence stopped")
+        }
+        if (step is OperationStep.Reboot) return runReboot(index, step, listener)
+
+        // 1. Fresh identity read, immediately before the step.
+        listener.onPhase(index, "Re-checking device identity")
+        val live: DeviceSnapshot? = readIdentityOrNull()
+        // 2. Policy decision.
+        val decision = policy.evaluate(step, ctx, LiveState(live, session.sessionId, session.isConnected))
+        if (decision is SafetyDecision.Refused) {
+            log?.add("REFUSED ${step.canonical().substringBefore('|')}: ${decision.summary()}")
+            return StepOutcome(step, StepStatus.BLOCKED, "Refused by safety policy: ${decision.summary()}", violations = decision.violations)
+        }
+        val verified = ctx.verified ?: return StepOutcome(step, StepStatus.BLOCKED, "Refused: identity not verified")
+
+        val deviceMessages = ArrayList<String>()
+        var pointOfNoReturn = false
+        val fbListener = object : FastbootActivityListener {
+            override fun onInfo(message: String) { deviceMessages += message; listener.onDeviceMessage(index, message) }
+            override fun onTransfer(bytesDone: Long, bytesTotal: Long) = listener.onProgress(index, bytesDone, bytesTotal)
+            override fun onPointOfNoReturn() { pointOfNoReturn = true; listener.onCancellableChanged(index, false) }
+        }
+        try {
+            val result: FastbootResult = when (step) {
+                is OperationStep.Flash -> {
+                    val image = ctx.pkg?.image(step.imageName)
+                        ?: return StepOutcome(step, StepStatus.BLOCKED, "Refused: image not in package")
+                    // 3. Re-read and re-hash the image right before sending it.
+                    listener.onPhase(index, "Verifying image ${image.name}")
+                    val (hash, bytes) = try {
+                        image.source.open().use { Sha256.digest(it) { d -> listener.onProgress(index, d, step.imageSize) } }
+                    } catch (e: IOException) {
+                        return StepOutcome(step, StepStatus.BLOCKED, "Refused: image cannot be read: ${e.message}",
+                            violations = listOf(Violation(ViolationCode.IMAGE_CORRUPT, "Image cannot be read: ${e.message}")))
+                    }
+                    if (hash != step.imageSha256 || bytes != step.imageSize) {
+                        return StepOutcome(step, StepStatus.BLOCKED, "Refused: the image changed since it was verified",
+                            violations = listOf(Violation(ViolationCode.IMAGE_CHANGED, "Image content differs from the confirmed plan")))
+                    }
+                    if (cancel.isCancelled()) return StepOutcome(step, StepStatus.CANCELLED, "Cancelled before sending; nothing was written")
+                    listener.onPhase(index, "Sending image to partition '${step.partition}'")
+                    image.source.open().use { client.flashUnchecked(step.partition, step.imageSize, it, cancel, fbListener) }
+                }
+                is OperationStep.Erase -> {
+                    listener.onPhase(index, "Erasing '${step.partition}'")
+                    client.eraseUnchecked(step.partition, fbListener)
+                }
+                OperationStep.Unlock -> {
+                    listener.onPhase(index, "Requesting bootloader unlock (confirm on the phone yourself)")
+                    client.unlockUnchecked(fbListener)
+                }
+                is OperationStep.SetActiveSlot -> {
+                    listener.onPhase(index, "Setting active slot '${step.slot}'")
+                    client.setActiveSlotUnchecked(step.slot, fbListener)
+                }
+                is OperationStep.Reboot -> error("handled above")
+            }
+            return when (result) {
+                is FastbootResult.Failed ->
+                    StepOutcome(step, StepStatus.FAILED, "Device reported failure: ${result.message}", result.infos + deviceMessages)
+                is FastbootResult.Okay -> postCheck(index, step, verified.snapshot, result, listener)
+            }
+        } catch (e: FastbootCancelledException) {
+            throw e
+        } catch (e: TransportException) {
+            return interrupted(step, pointOfNoReturn, e is TransportDisconnectedException, e.message, deviceMessages)
+        } catch (e: FastbootProtocolException) {
+            return interrupted(step, pointOfNoReturn, false, "Unexpected response from the device: ${e.message}", deviceMessages)
+        } catch (e: IOException) {
+            return interrupted(step, pointOfNoReturn, false, "Image read error: ${e.message}", deviceMessages)
+        }
+    }
+
+    private fun interrupted(step: OperationStep, pastPoint: Boolean, disconnected: Boolean, detail: String?, infos: List<String>): StepOutcome {
+        val what = if (disconnected) "Device disconnected" else "Communication error"
+        return if (pastPoint) {
+            StepOutcome(step, StepStatus.UNCONFIRMED, "$what after the command was sent ($detail). The result is unknown - reconnect and check the device before doing anything else.", infos)
+        } else {
+            StepOutcome(step, StepStatus.FAILED, "$what before the command was sent ($detail). No change should have been made; the sequence was stopped.", infos)
+        }
+    }
+
+    /** After an OKAY: verify the device is still the same one and, where possible, that the intended state is visible. */
+    private fun postCheck(index: Int, step: OperationStep, verified: DeviceSnapshot, ok: FastbootResult.Okay, listener: EngineListener): StepOutcome {
+        listener.onPhase(index, "Checking the device after the operation")
+        val after = readIdentityOrNull()
+        val infos = ok.infos
+        if (after == null) {
+            val extra = if (step == OperationStep.Unlock) " (unlocking normally wipes and reboots the phone)" else ""
+            return StepOutcome(step, StepStatus.UNCONFIRMED, "The device acknowledged the command but could not be re-checked afterwards$extra. Check the phone and reconnect.", infos)
+        }
+        if (!after.identityMatches(verified)) {
+            return StepOutcome(step, StepStatus.UNCONFIRMED, "The device acknowledged the command but now reports a different identity (product '${after.product}'); stopping.", infos)
+        }
+        return when (step) {
+            OperationStep.Unlock ->
+                if (after.unlocked == true) StepOutcome(step, StepStatus.SUCCEEDED, "Bootloader reports unlocked", infos)
+                else StepOutcome(step, StepStatus.UNCONFIRMED, "The device acknowledged the command but does not report an unlocked bootloader", infos)
+            is OperationStep.SetActiveSlot ->
+                if (after.currentSlot == step.slot) StepOutcome(step, StepStatus.SUCCEEDED, "Active slot is now '${step.slot}'", infos)
+                else StepOutcome(step, StepStatus.UNCONFIRMED, "The device acknowledged the command but reports slot '${after.currentSlot}'", infos)
+            is OperationStep.Flash ->
+                StepOutcome(step, StepStatus.SUCCEEDED, "Device acknowledged the flash (OKAY) and is still the verified device. Fastboot cannot read the partition back, so the written data itself was not re-checked.", infos)
+            is OperationStep.Erase ->
+                StepOutcome(step, StepStatus.SUCCEEDED, "Device acknowledged the erase (OKAY) and is still the verified device", infos)
+            is OperationStep.Reboot -> StepOutcome(step, StepStatus.SUCCEEDED, "OK", infos)
+        }
+    }
+
+    private fun runReboot(index: Int, step: OperationStep.Reboot, listener: EngineListener): StepOutcome {
+        listener.onPhase(index, "Sending reboot")
+        val result = try {
+            when (step.target) {
+                RebootTarget.NORMAL -> client.reboot()
+                RebootTarget.BOOTLOADER -> client.rebootBootloader()
+                RebootTarget.FASTBOOTD -> client.rebootFastbootd()
+            }
+        } catch (e: TransportDisconnectedException) {
+            return StepOutcome(step, StepStatus.UNCONFIRMED, "The device disconnected before acknowledging the reboot; it probably rebooted but this was not confirmed")
+        } catch (e: TransportException) {
+            return StepOutcome(step, StepStatus.FAILED, "Reboot failed: ${e.message}")
+        } catch (e: FastbootProtocolException) {
+            return StepOutcome(step, StepStatus.FAILED, "Unexpected response to reboot: ${e.message}")
+        }
+        if (result is FastbootResult.Failed) {
+            return StepOutcome(step, StepStatus.FAILED, "Device refused the reboot: ${result.message}", result.infos)
+        }
+        // Post-check: a rebooting device leaves the bus. Wait for that instead of assuming it.
+        var waited = 0L
+        while (session.isConnected && waited < config.rebootDisconnectWaitMs) {
+            config.sleep(config.pollMs)
+            waited += config.pollMs
+        }
+        return if (session.isConnected) {
+            StepOutcome(step, StepStatus.UNCONFIRMED, "The device acknowledged the reboot but is still connected after ${config.rebootDisconnectWaitMs} ms", result.infos)
+        } else {
+            StepOutcome(step, StepStatus.SUCCEEDED, "Device acknowledged the reboot and left the USB bus; it must be reconnected and verified again", result.infos)
+        }
+    }
+
+    private fun readIdentityOrNull(): DeviceSnapshot? = try {
+        reader.read(session.sessionId)
+    } catch (_: TransportException) {
+        null
+    } catch (_: FastbootProtocolException) {
+        null
+    }
+}

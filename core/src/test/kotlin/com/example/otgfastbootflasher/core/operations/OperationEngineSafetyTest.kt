@@ -1,0 +1,561 @@
+package com.example.otgfastbootflasher.core.operations
+
+import com.example.otgfastbootflasher.core.device.DeviceProfileParser
+import com.example.otgfastbootflasher.core.fastboot.CancelSignal
+import com.example.otgfastbootflasher.core.firmware.ChecksumState
+import com.example.otgfastbootflasher.core.firmware.FirmwareLoader
+import com.example.otgfastbootflasher.core.logging.OperationLog
+import com.example.otgfastbootflasher.core.safety.Approvals
+import com.example.otgfastbootflasher.core.safety.IdentityVerdict
+import com.example.otgfastbootflasher.core.safety.IdentityVerifier
+import com.example.otgfastbootflasher.core.safety.SafetyConfig
+import com.example.otgfastbootflasher.core.safety.SafetyPolicy
+import com.example.otgfastbootflasher.core.safety.ViolationCode
+import com.example.otgfastbootflasher.core.testing.FakeFastbootDevice
+import com.example.otgfastbootflasher.core.testing.Fixtures
+import com.example.otgfastbootflasher.core.testing.ZipBuilder
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/**
+ * End-to-end safety tests: a real [OperationEngine] drives a real [com.example.otgfastbootflasher.core.fastboot.FastbootClient]
+ * against a scripted fake device. The key assertion everywhere is on what the DEVICE received (`destructiveCommands`),
+ * not on what the engine claims.
+ */
+class OperationEngineSafetyTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val profile = Fixtures.profile(erase = "cache")
+    private fun noCancel() = CancelSignal.NEVER
+
+    private fun flashSetup(device: FakeFastbootDevice = FakeFastbootDevice(), policy: SafetyPolicy = SafetyPolicy.standard(SafetyConfig(requireTrustedChecksum = false))): Setup {
+        val rig = Fixtures.rig(device, policy)
+        val pkg = Fixtures.pkg()
+        val plan = Fixtures.flashPlan(pkg)
+        val verified = Fixtures.verify(rig, profile)
+        return Setup(rig, pkg, plan, verified)
+    }
+
+    private class Setup(val rig: Fixtures.Rig, val pkg: com.example.otgfastbootflasher.core.firmware.FirmwarePackage, val plan: OperationPlan, val verified: com.example.otgfastbootflasher.core.safety.VerifiedIdentity) {
+        val device get() = rig.device
+        fun ctx(approvals: Approvals = Fixtures.approvalsFor(plan), checksum: ChecksumState = ChecksumState.MATCHED) =
+            Fixtures.ctx(plan, verified.profile, verified, pkg, approvals, checksum)
+    }
+
+    // ------------------------------------------------------------------ happy path (so refusals are meaningful)
+
+    @Test fun verifiedDeviceWithConfirmedPlanIsFlashed() {
+        val s = flashSetup()
+        val report = s.rig.engine.execute(s.ctx(), noCancel())
+        assertEquals(report.outcomes.toString(), OverallStatus.SUCCEEDED, report.overall)
+        assertTrue(s.pkg.image("boot.img")!!.source.open().use { it.readBytes() }.contentEquals(s.device.flashed["boot"]))
+        assertEquals(OperationState.SUCCEEDED, s.rig.engine.state)
+    }
+
+    // ------------------------------------------------------------------ identity
+
+    @Test fun unknownDeviceCannotBeFlashed() {
+        val s = flashSetup()
+        val ctx = Fixtures.ctx(s.plan, profile, null, s.pkg, Fixtures.approvalsFor(s.plan))
+        val report = s.rig.engine.execute(ctx, noCancel())
+        assertEquals(OverallStatus.BLOCKED, report.overall)
+        assertTrue("device must receive nothing destructive", s.device.destructiveCommands.isEmpty())
+    }
+
+    @Test fun mismatchedProductCannotBeFlashed() {
+        val s = flashSetup()
+        s.device.vars["product"] = "differentphone" // device identity changes after verification
+        val report = s.rig.engine.execute(s.ctx(), noCancel())
+        assertEquals(OverallStatus.BLOCKED, report.overall)
+        val codes = report.outcomes.first().violations.map { it.code }
+        assertTrue(codes.toString(), ViolationCode.PRODUCT_MISMATCH in codes && ViolationCode.IDENTITY_CHANGED in codes)
+        assertTrue(s.device.destructiveCommands.isEmpty())
+    }
+
+    // ------------------------------------------------------------------ the unresolved Nord 4 discrepancy
+
+    private fun nord4Profile() = DeviceProfileParser.parse(findProfilesDir().resolve("oneplus-nord-4-cph2661.profile").readText())
+
+    private fun findProfilesDir(): File {
+        var dir: File? = File(System.getProperty("user.dir")).absoluteFile
+        while (dir != null) {
+            File(dir, "profiles").takeIf { it.isDirectory }?.let { return it }
+            dir = dir.parentFile
+        }
+        error("profiles/ directory not found above ${System.getProperty("user.dir")}")
+    }
+
+    private fun nord4Device() = FakeFastbootDevice(FakeFastbootDevice.DEFAULT_VARS + mapOf("product" to "pineapple", "variant" to "CPH2661"))
+
+    @Test fun shippedNord4ProfileListsOnlyTheDocumentedCodenameAndIsUnverified() {
+        val p = nord4Profile()
+        assertEquals("CPH2661", p.model)
+        assertEquals(setOf("avalon"), p.fastbootProducts)
+        assertFalse("pineapple must never be an accepted alias", "pineapple" in p.fastbootProducts)
+        assertFalse(p.isVerified)
+        assertTrue(p.flashAllowlist.isEmpty() && p.eraseAllowlist.isEmpty())
+        assertFalse(p.allowUnlock || p.allowSlotChange)
+    }
+
+    @Test fun nord4ReportingPineappleIsNotVerifiedAndShowsBothIdentifiers() {
+        val rig = Fixtures.rig(nord4Device())
+        val snap = rig.reader.read(1)
+        assertEquals("pineapple", snap.product)
+        val verdict = IdentityVerifier.verify(snap, nord4Profile())
+        assertTrue(verdict is IdentityVerdict.NotVerified)
+        val mismatch = (verdict as IdentityVerdict.NotVerified).violations.first { it.code == ViolationCode.PRODUCT_MISMATCH }
+        assertEquals("avalon", mismatch.expected)
+        assertEquals("pineapple", mismatch.detected)
+        assertTrue(verdict.violations.any { it.code == ViolationCode.PROFILE_UNVERIFIED })
+    }
+
+    @Test fun nord4DiscrepancyBlocksFlashEraseAndUnlock() {
+        val device = nord4Device()
+        val rig = Fixtures.rig(device)
+        val p = nord4Profile()
+        val pkg = Fixtures.pkg()
+        // Even a (hypothetically) forged "verified" identity cannot get past the policy, which re-reads the device.
+        val forged = Fixtures.verifiedFor(p, rig.reader.read(device.sessionId))
+        val flash = Fixtures.flashPlan(pkg)
+        val erase = OperationPlan.create(listOf(OperationStep.Erase("cache")), p.id, null)
+        val unlock = OperationPlan.create(listOf(OperationStep.Unlock), p.id, null)
+        val approvalsFor = { plan: OperationPlan ->
+            Approvals(plan.hash, setOf("cache"), true, "pineapple", "pineapple", setOf("boot"))
+        }
+        for (plan in listOf(flash, erase, unlock)) {
+            val report = rig.engine.execute(Fixtures.ctx(plan, p, forged, pkg, approvalsFor(plan)), noCancel())
+            assertEquals(plan.describe().toString(), OverallStatus.BLOCKED, report.overall)
+            val codes = report.outcomes.first().violations.map { it.code }
+            assertTrue(codes.toString(), ViolationCode.PRODUCT_MISMATCH in codes)
+            assertTrue(codes.toString(), ViolationCode.PROFILE_UNVERIFIED in codes)
+            rig.engine.reset()
+        }
+        assertTrue("nothing destructive may reach the phone: ${device.commands}", device.destructiveCommands.isEmpty())
+    }
+
+    @Test fun nord4ReadOnlyDiagnosticsStillWork() {
+        val rig = Fixtures.rig(nord4Device())
+        val snap = rig.reader.read(1, includeAllVars = true)
+        assertEquals("pineapple", snap.product)
+        assertTrue(snap.consistent)
+    }
+
+    @Test fun noProfileOrSourceFileHardcodesPineappleAsAnAlias() {
+        val root = findProfilesDir().parentFile
+        val offenders = File(root, "core/src/main").walkTopDown().filter { it.isFile }.filter { it.readText().contains("pineapple", ignoreCase = true) }.toList()
+        assertTrue("core sources must not mention the observed value: $offenders", offenders.isEmpty())
+        findProfilesDir().listFiles { f -> f.extension == "profile" }!!.forEach { f ->
+            val p = DeviceProfileParser.parse(f.readText())
+            assertFalse("${f.name} lists pineapple", p.fastbootProducts.any { it.equals("pineapple", ignoreCase = true) })
+        }
+    }
+
+    // ------------------------------------------------------------------ erase
+
+    private fun eraseRun(partition: String, p: com.example.otgfastbootflasher.core.device.DeviceProfile, confirm: Set<String>): Pair<OperationReport, FakeFastbootDevice> {
+        val rig = Fixtures.rig()
+        val verified = Fixtures.verify(rig, p)
+        val plan = OperationPlan.create(listOf(OperationStep.Erase(partition)), p.id, null)
+        val ctx = Fixtures.ctx(plan, p, verified, null, Approvals(confirmedPlanHash = plan.hash, eraseConfirmedPartitions = confirm))
+        return rig.engine.execute(ctx, noCancel()) to rig.device
+    }
+
+    @Test fun unknownPartitionCannotBeErased() {
+        val (report, device) = eraseRun("mystery", profile, setOf("mystery"))
+        assertEquals(OverallStatus.BLOCKED, report.overall)
+        assertTrue(device.destructiveCommands.isEmpty())
+    }
+
+    @Test fun userdataCannotBeErasedAsATroubleshootingStep() {
+        val (report, device) = eraseRun("userdata", Fixtures.profile(erase = "userdata"), setOf("userdata"))
+        assertEquals(OverallStatus.BLOCKED, report.overall)
+        assertTrue(device.destructiveCommands.isEmpty())
+    }
+
+    @Test fun allowedConfirmedEraseIsSentAndReportedOnlyAfterOkay() {
+        val (report, device) = eraseRun("cache", profile, setOf("cache"))
+        assertEquals(OverallStatus.SUCCEEDED, report.overall)
+        assertEquals(listOf("erase:cache"), device.destructiveCommands)
+    }
+
+    // ------------------------------------------------------------------ unlock
+
+    private fun unlockRun(device: FakeFastbootDevice = FakeFastbootDevice(), approvals: (OperationPlan) -> Approvals): Pair<OperationReport, FakeFastbootDevice> {
+        val p = Fixtures.profile(allowUnlock = true)
+        val rig = Fixtures.rig(device)
+        val verified = Fixtures.verify(rig, p)
+        val plan = OperationPlan.create(listOf(OperationStep.Unlock), p.id, null)
+        return rig.engine.execute(Fixtures.ctx(plan, p, verified, null, approvals(plan)), noCancel()) to rig.device
+    }
+
+    @Test fun unlockCannotOccurWithoutExplicitConfirmation() {
+        val (report, device) = unlockRun { Approvals(confirmedPlanHash = it.hash) }
+        assertEquals(OverallStatus.BLOCKED, report.overall)
+        assertFalse(device.commands.contains("flashing unlock"))
+    }
+
+    @Test fun confirmedUnlockSucceedsOnlyWhenTheDeviceThenReportsUnlocked() {
+        val (ok, d1) = unlockRun { Approvals(confirmedPlanHash = it.hash, unlockBackupConfirmed = true, unlockConfirmedForProduct = Fixtures.PRODUCT) }
+        assertEquals(ok.outcomes.toString(), OverallStatus.SUCCEEDED, ok.overall)
+        assertTrue(d1.commands.contains("flashing unlock"))
+
+        val noEffect = FakeFastbootDevice().apply { unlockDoesNotTakeEffect = true }
+        val (r2, _) = unlockRun(noEffect) { Approvals(confirmedPlanHash = it.hash, unlockBackupConfirmed = true, unlockConfirmedForProduct = Fixtures.PRODUCT) }
+        assertEquals("OKAY alone is not proof of an unlock", OverallStatus.UNCONFIRMED, r2.overall)
+    }
+
+    // ------------------------------------------------------------------ firmware integrity
+
+    @Test fun corruptedFirmwareArchiveCannotBeFlashed() {
+        val boot = ByteArray(4096) { (it * 31).toByte() }
+        val z = ZipBuilder.build(tmp.root, "bad.zip", listOf("boot.img" to boot))
+        ZipBuilder.corruptData(z, boot.copyOfRange(100, 200))
+        val pkg = FirmwareLoader.loadZip(z)
+        assertTrue(pkg.hasBlockingProblems)
+        val rig = Fixtures.rig()
+        val verified = Fixtures.verify(rig, profile)
+        val plan = Fixtures.flashPlan(pkg) // image hash unavailable -> placeholder hash
+        val report = rig.engine.execute(Fixtures.ctx(plan, profile, verified, pkg, Fixtures.approvalsFor(plan)), noCancel())
+        assertEquals(OverallStatus.BLOCKED, report.overall)
+        assertTrue(rig.device.destructiveCommands.isEmpty())
+    }
+
+    @Test fun truncatedArchiveCannotBeFlashed() {
+        val z = ZipBuilder.build(tmp.root, "t.zip", listOf("boot.img" to ByteArray(4096) { it.toByte() }))
+        ZipBuilder.truncate(z, 30)
+        val pkg = FirmwareLoader.loadZip(z)
+        assertTrue(pkg.images.isEmpty())
+        // There is nothing to put in a flash plan; a hand-built plan is still refused by the policy.
+        val rig = Fixtures.rig()
+        val verified = Fixtures.verify(rig, profile)
+        val plan = OperationPlan.create(listOf(OperationStep.Flash("boot", "boot.img", 4096, "a".repeat(64))), "test-device", pkg.label)
+        val report = rig.engine.execute(Fixtures.ctx(plan, profile, verified, pkg, Fixtures.approvalsFor(plan)), noCancel())
+        assertEquals(OverallStatus.BLOCKED, report.overall)
+        assertTrue(rig.device.destructiveCommands.isEmpty())
+    }
+
+    @Test fun imageThatChangesAfterPlanningIsCaughtByTheEngineBeforeAnythingIsSent() {
+        val img = Fixtures.image("boot.img")
+        val pkg = Fixtures.pkg(listOf(img))
+        val rig = Fixtures.rig()
+        val verified = Fixtures.verify(rig, profile)
+        val plan = Fixtures.flashPlan(pkg)
+        img.bytes[10] = (img.bytes[10].toInt() xor 0xFF).toByte() // file modified after hashing
+        val report = rig.engine.execute(Fixtures.ctx(plan, profile, verified, pkg, Fixtures.approvalsFor(plan)), noCancel())
+        assertEquals(OverallStatus.BLOCKED, report.overall)
+        assertTrue(report.outcomes.first().violations.any { it.code == ViolationCode.IMAGE_CHANGED })
+        assertTrue("not even the download may start", rig.device.destructiveCommands.isEmpty())
+    }
+
+    @Test fun checksumMismatchBlocksExecutionAndMissingChecksumBlocksWhenRequired() {
+        val strict = SafetyPolicy.standard() // requireTrustedChecksum = true
+        val s = flashSetup(policy = strict)
+        val mismatch = s.rig.engine.execute(s.ctx(checksum = ChecksumState.MISMATCH), noCancel())
+        assertEquals(OverallStatus.BLOCKED, mismatch.overall)
+        assertTrue(mismatch.outcomes.first().violations.any { it.code == ViolationCode.CHECKSUM_MISMATCH })
+        s.rig.engine.reset()
+        val missing = s.rig.engine.execute(s.ctx(checksum = ChecksumState.NOT_PROVIDED), noCancel())
+        assertEquals(OverallStatus.BLOCKED, missing.overall)
+        assertTrue(missing.outcomes.first().violations.any { it.code == ViolationCode.CHECKSUM_REQUIRED })
+        assertTrue(s.device.destructiveCommands.isEmpty())
+    }
+
+    // ------------------------------------------------------------------ disconnects, failures, success reporting
+
+    private fun twoFlashSetup(device: FakeFastbootDevice): Triple<Fixtures.Rig, OperationPlan, SafetyContextHolder> {
+        val rig = Fixtures.rig(device)
+        val p = Fixtures.profile(flash = "boot, vendor_boot")
+        val pkg = Fixtures.pkg(listOf(Fixtures.image("boot.img"), Fixtures.image("vendor_boot.img", 2048, 5)))
+        val verified = Fixtures.verify(rig, p)
+        val steps = listOf("boot" to "boot.img", "vendor_boot" to "vendor_boot.img").map { (part, name) ->
+            val i = pkg.image(name)!!
+            OperationStep.Flash(part, name, i.size, i.sha256!!)
+        }
+        val plan = OperationPlan.create(steps, p.id, pkg.label)
+        return Triple(rig, plan, SafetyContextHolder(Fixtures.ctx(plan, p, verified, pkg, Fixtures.approvalsFor(plan, setOf("boot", "vendor_boot")))))
+    }
+
+    private class SafetyContextHolder(val ctx: com.example.otgfastbootflasher.core.safety.SafetyContext)
+
+    @Test fun disconnectDuringDownloadStopsTheSequenceAndNothingIsFlashed() {
+        val device = FakeFastbootDevice().apply { disconnectAfterDownload = true }
+        val (rig, _, h) = twoFlashSetup(device)
+        val report = rig.engine.execute(h.ctx, noCancel())
+        assertEquals(listOf(StepStatus.FAILED, StepStatus.SKIPPED), report.outcomes.map { it.status })
+        assertTrue(report.requiresReconnect)
+        assertTrue(device.flashed.isEmpty())
+        assertEquals(OverallStatus.FAILED, report.overall)
+        assertEquals(1, device.commands.count { it.startsWith("download:") })
+    }
+
+    @Test fun disconnectAfterTheFlashCommandIsUnconfirmedNeverSuccess() {
+        val device = FakeFastbootDevice().apply { disconnectOnCommandPrefix = "flash:" }
+        val (rig, _, h) = twoFlashSetup(device)
+        val report = rig.engine.execute(h.ctx, noCancel())
+        assertEquals(listOf(StepStatus.UNCONFIRMED, StepStatus.SKIPPED), report.outcomes.map { it.status })
+        assertEquals(OverallStatus.UNCONFIRMED, report.overall)
+        assertTrue(report.requiresReconnect)
+        assertEquals("the second image must not be started", 1, device.commands.count { it.startsWith("download:") })
+    }
+
+    @Test fun deviceFailureIsReportedAsFailureAndStopsTheSequence() {
+        val device = FakeFastbootDevice().apply { failFlash = "remote: not allowed in locked state" }
+        val (rig, _, h) = twoFlashSetup(device)
+        val report = rig.engine.execute(h.ctx, noCancel())
+        assertEquals(listOf(StepStatus.FAILED, StepStatus.SKIPPED), report.outcomes.map { it.status })
+        assertEquals(OverallStatus.FAILED, report.overall)
+        assertTrue(report.outcomes.first().message.contains("not allowed in locked state"))
+        assertEquals(OperationState.FAILED, rig.engine.state)
+    }
+
+    @Test fun malformedResponseAfterTheCommandIsUnconfirmed() {
+        val device = FakeFastbootDevice().apply { garbageForCommandPrefix = "flash:" }
+        val (rig, _, h) = twoFlashSetup(device)
+        val report = rig.engine.execute(h.ctx, noCancel())
+        assertEquals(StepStatus.UNCONFIRMED, report.outcomes.first().status)
+    }
+
+    @Test fun silenceAfterTheFlashCommandIsUnconfirmed() {
+        val device = FakeFastbootDevice().apply { silentForCommandPrefix = "flash:" }
+        val (rig, _, h) = twoFlashSetup(device)
+        val report = rig.engine.execute(h.ctx, noCancel())
+        assertEquals(StepStatus.UNCONFIRMED, report.outcomes.first().status)
+        assertTrue(report.outcomes.drop(1).all { it.status == StepStatus.SKIPPED })
+    }
+
+    @Test fun deviceThatChangesIdentityDuringTheOperationIsNotReportedAsSuccess() {
+        val device = FakeFastbootDevice().apply { flipProductAfter = 4; flipProductTo = "swapped" }
+        val s = flashSetup(device)
+        val report = s.rig.engine.execute(s.ctx(), noCancel())
+        assertEquals(StepStatus.UNCONFIRMED, report.outcomes.single().status)
+    }
+
+    @Test fun overallSuccessRequiresEveryStepToSucceed() {
+        fun outcome(s: StepStatus) = StepOutcome(OperationStep.Erase("cache"), s, "")
+        fun report(vararg s: StepStatus) = OperationReport("id", "h", s.map { outcome(it) }, 0, 0, false)
+        assertEquals(OverallStatus.SUCCEEDED, report(StepStatus.SUCCEEDED, StepStatus.SUCCEEDED).overall)
+        for (bad in listOf(StepStatus.FAILED, StepStatus.BLOCKED, StepStatus.CANCELLED, StepStatus.UNCONFIRMED, StepStatus.SKIPPED)) {
+            assertTrue("$bad must not yield SUCCEEDED", report(StepStatus.SUCCEEDED, bad).overall != OverallStatus.SUCCEEDED)
+        }
+        assertEquals("an empty report is not a success", OverallStatus.FAILED, report().overall)
+    }
+
+    // ------------------------------------------------------------------ revalidation
+
+    @Test fun reconnectionAfterVerificationRequiresNewVerification() {
+        val s = flashSetup()
+        s.device.sessionId = 2 // cable replugged / device rebooted: new session
+        val report = s.rig.engine.execute(s.ctx(), noCancel())
+        assertEquals(OverallStatus.BLOCKED, report.overall)
+        assertTrue(report.outcomes.first().violations.any { it.code == ViolationCode.SESSION_CHANGED })
+        assertTrue(s.device.destructiveCommands.isEmpty())
+        // After a fresh verification in the new session it works.
+        s.rig.engine.reset()
+        val reverified = Fixtures.verify(s.rig, profile)
+        val ok = s.rig.engine.execute(Fixtures.ctx(s.plan, profile, reverified, s.pkg, Fixtures.approvalsFor(s.plan)), noCancel())
+        assertEquals(OverallStatus.SUCCEEDED, ok.overall)
+    }
+
+    @Test fun modeChangeAfterVerificationRequiresNewVerification() {
+        val s = flashSetup()
+        s.device.vars["is-userspace"] = "yes" // bootloader -> fastbootd
+        val report = s.rig.engine.execute(s.ctx(), noCancel())
+        assertEquals(OverallStatus.BLOCKED, report.overall)
+        assertTrue(s.device.destructiveCommands.isEmpty())
+    }
+
+    @Test fun afterARebootStepTheOldVerificationIsUseless() {
+        val rig = Fixtures.rig()
+        val verified = Fixtures.verify(rig, profile)
+        val reboot = OperationPlan.create(listOf(OperationStep.Reboot(RebootTarget.BOOTLOADER)), profile.id, null)
+        val r = rig.engine.execute(Fixtures.ctx(reboot, profile, verified, null, Approvals(confirmedPlanHash = reboot.hash)), noCancel())
+        assertEquals(r.outcomes.toString(), OverallStatus.SUCCEEDED, r.overall)
+        assertTrue("the device left the bus", !rig.device.isConnected)
+        // The phone comes back as a new session; the stale identity must not carry over.
+        val rig2 = Fixtures.rig(FakeFastbootDevice().apply { sessionId = 2 })
+        val pkg = Fixtures.pkg()
+        val plan = Fixtures.flashPlan(pkg)
+        val report = rig2.engine.execute(Fixtures.ctx(plan, profile, verified, pkg, Fixtures.approvalsFor(plan)), noCancel())
+        assertEquals(OverallStatus.BLOCKED, report.overall)
+        assertTrue(rig2.device.destructiveCommands.isEmpty())
+    }
+
+    // ------------------------------------------------------------------ plans
+
+    @Test fun invalidPlansAreNeverExecuted() {
+        val rig = Fixtures.rig()
+        val verified = Fixtures.verify(rig, profile)
+        val pkg = Fixtures.pkg()
+        val img = pkg.image("boot.img")!!
+        val flash = OperationStep.Flash("boot", "boot.img", img.size, img.sha256!!)
+        val invalid = listOf(
+            OperationPlan.create(emptyList(), profile.id, null),
+            OperationPlan.create(listOf(flash, OperationStep.Erase("cache")), profile.id, null),
+            OperationPlan.create(listOf(OperationStep.Unlock, OperationStep.SetActiveSlot("b")), profile.id, null),
+            OperationPlan.create(listOf(flash, flash), profile.id, null),
+            OperationPlan.create(listOf(OperationStep.Reboot(RebootTarget.NORMAL), flash), profile.id, null),
+            OperationPlan.create(listOf(OperationStep.Flash("boot", "boot.img", 0, "x")), profile.id, null),
+        )
+        for (plan in invalid) {
+            assertFalse(plan.problems.isEmpty())
+            val report = rig.engine.execute(Fixtures.ctx(plan, profile, verified, pkg, Approvals(confirmedPlanHash = plan.hash, manualTargetProduct = Fixtures.PRODUCT, manualPartitions = setOf("boot"), eraseConfirmedPartitions = setOf("cache"))), noCancel())
+            assertEquals(plan.describe().toString(), OverallStatus.BLOCKED, report.overall)
+            rig.engine.reset()
+        }
+        assertTrue(rig.device.destructiveCommands.isEmpty())
+    }
+
+    @Test fun confirmationIsBoundToTheExactPlan() {
+        val s = flashSetup()
+        val other = OperationPlan.create(s.plan.steps + OperationStep.Reboot(RebootTarget.NORMAL), "test-device", s.pkg.label)
+        assertTrue(s.plan.hash != other.hash)
+        val ctx = Fixtures.ctx(other, profile, s.verified, s.pkg, Fixtures.approvalsFor(s.plan)) // approval was for the plan WITHOUT the reboot
+        val report = s.rig.engine.execute(ctx, noCancel())
+        assertEquals(OverallStatus.BLOCKED, report.overall)
+        assertTrue(s.device.destructiveCommands.isEmpty())
+    }
+
+    // ------------------------------------------------------------------ cancellation
+
+    @Test fun cancellingBeforeAStepSendsNothing() {
+        val s = flashSetup()
+        val report = s.rig.engine.execute(s.ctx(), CancelSignal { true })
+        assertEquals(OverallStatus.CANCELLED, report.overall)
+        assertTrue(s.device.destructiveCommands.isEmpty())
+    }
+
+    @Test fun cancellingDuringTheDownloadNeverIssuesTheFlashCommand() {
+        val device = FakeFastbootDevice()
+        val rig = Fixtures.rig(device)
+        val pkg = Fixtures.pkg(listOf(Fixtures.image("boot.img", size = 200_000)))
+        val verified = Fixtures.verify(rig, profile)
+        val plan = Fixtures.flashPlan(pkg)
+        var calls = 0
+        val report = rig.engine.execute(Fixtures.ctx(plan, profile, verified, pkg, Fixtures.approvalsFor(plan)), CancelSignal { ++calls > 3 })
+        assertEquals(OverallStatus.CANCELLED, report.overall)
+        assertTrue(report.requiresReconnect)
+        assertTrue(device.flashed.isEmpty())
+        assertTrue(device.commands.none { it.startsWith("flash:") })
+    }
+
+    @Test fun cancellationIsReportedAsNoLongerPossibleOnceTheCommandIsSent() {
+        val s = flashSetup()
+        val flags = mutableListOf<Boolean>()
+        s.rig.engine.execute(s.ctx(), noCancel(), object : EngineListener {
+            override fun onCancellableChanged(index: Int, cancellable: Boolean) { flags += cancellable }
+        })
+        assertEquals(listOf(true, false), flags)
+    }
+
+    @Test fun progressIsBasedOnRealTransferActivity() {
+        val device = FakeFastbootDevice()
+        val rig = Fixtures.rig(device)
+        val pkg = Fixtures.pkg(listOf(Fixtures.image("boot.img", size = 100_000)))
+        val verified = Fixtures.verify(rig, profile)
+        val plan = Fixtures.flashPlan(pkg)
+        val seen = mutableListOf<Pair<Long, Long>>()
+        rig.engine.execute(Fixtures.ctx(plan, profile, verified, pkg, Fixtures.approvalsFor(plan)), noCancel(), object : EngineListener {
+            override fun onProgress(index: Int, bytesDone: Long, bytesTotal: Long) { seen += bytesDone to bytesTotal }
+        })
+        assertTrue(seen.isNotEmpty())
+        assertEquals(100_000L, seen.last().first)
+        assertTrue(seen.all { it.first <= it.second })
+        assertEquals(100_000, device.flashed["boot"]!!.size)
+    }
+
+    // ------------------------------------------------------------------ reboot operations
+
+    @Test fun rebootSucceedsOnlyAfterOkayAndTheDeviceLeavingTheBus() {
+        val rig = Fixtures.rig()
+        val plan = OperationPlan.create(listOf(OperationStep.Reboot(RebootTarget.NORMAL)), null, null)
+        val r = rig.engine.execute(Fixtures.ctx(plan, null, null, null, Approvals()), noCancel())
+        assertEquals(OverallStatus.SUCCEEDED, r.overall)
+        assertEquals(listOf("reboot"), rig.device.commands)
+    }
+
+    @Test fun aSuccessfulRebootRequiresReconnectionAndReverification() {
+        val rig = Fixtures.rig()
+        val plan = OperationPlan.create(listOf(OperationStep.Reboot(RebootTarget.NORMAL)), null, null)
+        val r = rig.engine.execute(Fixtures.ctx(plan, null, null, null, Approvals()), noCancel())
+        assertEquals(OverallStatus.SUCCEEDED, r.overall)
+        assertTrue(r.requiresReconnect)
+    }
+
+    @Test fun rebootWhereTheDeviceStaysConnectedIsUnconfirmed() {
+        val rig = Fixtures.rig(FakeFastbootDevice().apply { rebootLeavesBusOpen = true })
+        val plan = OperationPlan.create(listOf(OperationStep.Reboot(RebootTarget.BOOTLOADER)), null, null)
+        assertEquals(OverallStatus.UNCONFIRMED, rig.engine.execute(Fixtures.ctx(plan, null, null, null, Approvals()), noCancel()).overall)
+    }
+
+    @Test fun refusedRebootIsAFailure() {
+        val rig = Fixtures.rig(FakeFastbootDevice().apply { failReboot = "nope" })
+        val plan = OperationPlan.create(listOf(OperationStep.Reboot(RebootTarget.NORMAL)), null, null)
+        assertEquals(OverallStatus.FAILED, rig.engine.execute(Fixtures.ctx(plan, null, null, null, Approvals()), noCancel()).overall)
+    }
+
+    // ------------------------------------------------------------------ the UI cannot bypass the safety module
+
+    @Test fun safetyPolicyCannotBeSubclassedOrConstructedOutsideItsCompanion() {
+        val c = SafetyPolicy::class.java
+        assertTrue("SafetyPolicy must be final", java.lang.reflect.Modifier.isFinal(c.modifiers))
+        // Kotlin adds a synthetic bridge constructor for the companion; compiled Kotlin/Java source cannot call it.
+        assertTrue("no public constructors", c.declaredConstructors.filter { !it.isSynthetic }.none { java.lang.reflect.Modifier.isPublic(it.modifiers) })
+    }
+
+    @Test fun verifiedIdentityCannotBeConstructedByCallersOutsideTheModule() {
+        val ctor = com.example.otgfastbootflasher.core.safety.VerifiedIdentity::class.java.declaredConstructors
+        // Kotlin `internal` constructors are public in bytecode but carry a synthetic marker parameter; the visible
+        // compile-time rule is covered by the Kotlin compiler for the app module. Here we make sure there is exactly one.
+        assertEquals(1, ctor.size)
+    }
+
+    @Test fun engineIsTheOnlyPlaceThatCallsDestructiveClientMethods() {
+        val root = findProfilesDir().parentFile
+        val callers = File(root, "core/src/main").walkTopDown().filter { it.isFile && it.extension == "kt" }
+            .filter { f -> Regex("(flashUnchecked|eraseUnchecked|unlockUnchecked|setActiveSlotUnchecked|downloadUnchecked)\\(").containsMatchIn(f.readText()) }
+            .map { it.name }.toSet()
+        assertEquals(setOf("FastbootClient.kt", "OperationEngine.kt"), callers)
+        val appDir = File(root, "app/src")
+        if (appDir.isDirectory) {
+            val bad = appDir.walkTopDown().filter { it.isFile && it.extension == "kt" }
+                .filter { Regex("(flashUnchecked|eraseUnchecked|unlockUnchecked|setActiveSlotUnchecked|downloadUnchecked)").containsMatchIn(it.readText()) }.toList()
+            assertTrue("app code must not reference destructive client methods: $bad", bad.isEmpty())
+        }
+    }
+
+    // ------------------------------------------------------------------ logging
+
+    @Test fun logsAreRedactedAndRecordRefusals() {
+        val log = OperationLog(redactor = { com.example.otgfastbootflasher.core.logging.Redactor(listOf("ABC123456789")) })
+        val rig = Fixtures.rig(log = log)
+        val verified = Fixtures.verify(rig, profile)
+        val plan = Fixtures.flashPlan(Fixtures.pkg())
+        rig.engine.execute(Fixtures.ctx(plan, profile, verified, Fixtures.pkg(), Approvals()), noCancel())
+        val text = log.snapshot().joinToString("\n") { it.text }
+        assertTrue(text, text.contains("REFUSED"))
+        assertFalse("serial must not appear in clear", text.contains("ABC123456789"))
+        assertNotNull(log.snapshot().firstOrNull())
+        assertNull(log.snapshot().firstOrNull { it.text.contains("ABC123456789") })
+    }
+
+    @Test fun engineStateMachineOnlyAllowsLegalTransitions() {
+        val m = OperationStateMachine
+        assertTrue(m.canTransition(OperationState.IDLE, OperationState.RUNNING))
+        assertFalse(m.canTransition(OperationState.IDLE, OperationState.SUCCEEDED))
+        assertFalse(m.canTransition(OperationState.RUNNING, OperationState.RUNNING))
+        assertFalse(m.canTransition(OperationState.RUNNING, OperationState.IDLE))
+        for (t in listOf(OperationState.SUCCEEDED, OperationState.FAILED, OperationState.BLOCKED, OperationState.CANCELLED, OperationState.UNCONFIRMED)) {
+            assertTrue(m.canTransition(OperationState.RUNNING, t))
+            assertTrue(m.canTransition(t, OperationState.IDLE))
+            assertFalse("terminal state $t cannot jump to SUCCEEDED", m.canTransition(t, OperationState.SUCCEEDED))
+            assertFalse(m.canTransition(t, OperationState.RUNNING))
+        }
+    }
+}

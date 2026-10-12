@@ -1,0 +1,138 @@
+package com.example.otgfastbootflasher.core.device
+
+import com.example.otgfastbootflasher.core.fastboot.FastbootClient
+
+enum class Verification { UNVERIFIED, VERIFIED }
+
+/**
+ * A device-specific compatibility profile: which Fastboot `product` values identify the device, and which
+ * partitions may be touched. See docs/DEVICE_PROFILES.md for the file format and the verification procedure.
+ *
+ * Nothing here is inferred: [fastbootProducts] are compared *exactly* with what the device reports. There is no
+ * alias table, no case folding and no mapping from marketing names or chipsets to product values.
+ */
+data class DeviceProfile(
+    val id: String,
+    val marketingName: String,
+    /** Retail model number, informational only (never used for matching). */
+    val model: String?,
+    val fastbootProducts: Set<String>,
+    /** Empty = no constraint on `variant`. */
+    val fastbootVariants: Set<String>,
+    val verification: Verification,
+    /** Required for VERIFIED profiles: where/how the identity values were independently established. */
+    val evidence: String?,
+    val flashAllowlist: Set<String>,
+    val eraseAllowlist: Set<String>,
+    /** Boot-chain / calibration partitions this reviewed procedure explicitly allows to be modified. */
+    val criticalPermitted: Set<String>,
+    val allowUnlock: Boolean,
+    val allowSlotChange: Boolean,
+    val notes: String?,
+) {
+    val isVerified: Boolean get() = verification == Verification.VERIFIED
+}
+
+class ProfileFormatException(message: String) : Exception(message)
+
+object DeviceProfileParser {
+    private val ID = Regex("[a-z0-9][a-z0-9._\\-]{0,63}")
+    private val PRODUCT = Regex("[A-Za-z0-9_.\\-]{1,48}")
+    private val KEYS = setOf(
+        "profile-format", "id", "marketing-name", "model", "fastboot-product", "fastboot-variant", "verification",
+        "evidence", "flash-allowlist", "erase-allowlist", "critical-partitions-permitted", "allow-unlock",
+        "allow-slot-change", "notes",
+    )
+
+    /** Strict parser: unknown keys, duplicate keys, bad values and VERIFIED-without-evidence are all errors. */
+    fun parse(text: String): DeviceProfile {
+        val map = LinkedHashMap<String, String>()
+        text.lineSequence().forEachIndexed { i, raw ->
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
+            val idx = line.indexOf(':')
+            if (idx <= 0) throw ProfileFormatException("Line ${i + 1}: expected 'key: value'")
+            val key = line.substring(0, idx).trim()
+            val value = line.substring(idx + 1).trim()
+            if (key !in KEYS) throw ProfileFormatException("Line ${i + 1}: unknown key '$key'")
+            if (map.put(key, value) != null) throw ProfileFormatException("Line ${i + 1}: duplicate key '$key'")
+        }
+        if (map["profile-format"] != "1") throw ProfileFormatException("profile-format must be 1")
+        val id = map["id"].orEmpty()
+        if (!ID.matches(id)) throw ProfileFormatException("Invalid or missing id")
+        val marketing = map["marketing-name"].orEmpty().ifBlank { throw ProfileFormatException("marketing-name is required") }
+
+        val products = list(map["fastboot-product"])
+        if (products.isEmpty()) throw ProfileFormatException("fastboot-product is required")
+        products.forEach { if (!PRODUCT.matches(it)) throw ProfileFormatException("Invalid fastboot-product '$it'") }
+        val variants = list(map["fastboot-variant"])
+        variants.forEach { if (!PRODUCT.matches(it)) throw ProfileFormatException("Invalid fastboot-variant '$it'") }
+
+        val verification = when (map["verification"]?.lowercase()) {
+            "unverified" -> Verification.UNVERIFIED
+            "verified" -> Verification.VERIFIED
+            else -> throw ProfileFormatException("verification must be 'unverified' or 'verified'")
+        }
+        val evidence = map["evidence"]?.takeIf { it.isNotBlank() }
+        if (verification == Verification.VERIFIED && evidence == null) {
+            throw ProfileFormatException("A verified profile must state its evidence")
+        }
+        val flash = partitions(map["flash-allowlist"], "flash-allowlist")
+        val erase = partitions(map["erase-allowlist"], "erase-allowlist")
+        val critical = partitions(map["critical-partitions-permitted"], "critical-partitions-permitted")
+        return DeviceProfile(
+            id = id,
+            marketingName = marketing,
+            model = map["model"]?.takeIf { it.isNotBlank() },
+            fastbootProducts = products.toSet(),
+            fastbootVariants = variants.toSet(),
+            verification = verification,
+            evidence = evidence,
+            flashAllowlist = flash,
+            eraseAllowlist = erase,
+            criticalPermitted = critical,
+            allowUnlock = bool(map["allow-unlock"], "allow-unlock"),
+            allowSlotChange = bool(map["allow-slot-change"], "allow-slot-change"),
+            notes = map["notes"]?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    private fun list(v: String?): List<String> =
+        v.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+    private fun partitions(v: String?, key: String): Set<String> {
+        val items = list(v)
+        items.forEach {
+            if (!FastbootClient.isValidPartitionName(it)) throw ProfileFormatException("Invalid partition name '$it' in $key")
+        }
+        return items.toSet()
+    }
+
+    private fun bool(v: String?, key: String): Boolean = when (v?.lowercase()) {
+        null, "", "false" -> false
+        "true" -> true
+        else -> throw ProfileFormatException("$key must be true or false")
+    }
+}
+
+/** Partition classification used by the safety policy. Names are compared after removing an `_a`/`_b` slot suffix. */
+object PartitionClasses {
+    private val SLOT_SUFFIX = Regex("_[ab]$")
+
+    fun base(partition: String): String = partition.replace(SLOT_SUFFIX, "")
+
+    /** Bootloader chain, radio/calibration and identity partitions plus the user's data. Modifying these needs an explicit permit. */
+    val CRITICAL_BASES: Set<String> = setOf(
+        // user data
+        "userdata", "metadata",
+        // bootloader chain
+        "bootloader", "xbl", "xbl_config", "xbl_ramdump", "abl", "aboot", "sbl1", "sbl2", "sbl3", "tz", "hyp", "rpm",
+        "keymaster", "devcfg", "aop", "aop_config", "imagefv", "uefisecapp", "qupfw", "shrm", "cpucp", "multiimgoem",
+        "lk", "preloader", "tee", "trustzone",
+        // radio, calibration, identity
+        "modem", "modemst1", "modemst2", "fsg", "fsc", "persist", "efs", "devinfo", "nvdata", "nvram", "proinfo",
+        "protect1", "protect2", "frp", "misc", "seccfg",
+    )
+
+    fun isCritical(partition: String): Boolean = base(partition) in CRITICAL_BASES
+}
