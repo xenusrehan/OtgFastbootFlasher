@@ -45,17 +45,17 @@ class PayloadBinExtractorTest {
         val extent = message { varintField(1, 0); varintField(2, 1) }
         val op = message {
             varintField(1, operationType)
-            bytesField(4, extent)
-            varintField(5, 4096)
-            varintField(6, 0)
-            varintField(7, rawData.size.toLong())
+            bytesField(6, extent)
+            varintField(7, 4096)
+            varintField(2, 0)
+            varintField(3, rawData.size.toLong())
             bytesField(8, digest)
         }
         val info = message { varintField(1, 4096) }
         val partition = message {
             bytesField(1, "boot".toByteArray())
-            bytesField(2, info)
-            bytesField(4, op)
+            bytesField(7, info)
+            bytesField(8, op)
         }
         val manifest = message {
             varintField(3, 4096)

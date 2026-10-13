@@ -204,21 +204,57 @@ object PayloadBinExtractor {
 
     private fun parsePartition(bytes: ByteArray): Partition {
         val fields = ProtoReader(bytes).readFields()
-        val name = fields.firstOrNull { it.number == 1 && it.wire == 2 }?.bytes?.toString(Charsets.UTF_8) ?: throw PayloadException("Partition manifest lacks a name")
-        val infoBytes = fields.firstOrNull { it.number == 2 && it.wire == 2 }?.bytes ?: throw PayloadException("Partition $name lacks new_partition_info")
-        val size = ProtoReader(infoBytes).readFields().firstOrNull { it.number == 1 && it.wire == 0 }?.varint ?: throw PayloadException("Partition $name lacks new size")
-        val ops = fields.filter { it.number == 4 && it.wire == 2 }.map { parseOperation(it.bytes!!) }
+
+        val name = fields.firstOrNull {
+            it.number == 1 && it.wire == 2
+        }?.bytes?.toString(Charsets.UTF_8)
+            ?: throw PayloadException("Partition manifest lacks a name")
+
+        val infoBytes = fields.firstOrNull {
+            it.number == 7 && it.wire == 2
+        }?.bytes
+            ?: throw PayloadException("Partition $name lacks new_partition_info")
+
+        val size = ProtoReader(infoBytes).readFields()
+            .firstOrNull { it.number == 1 && it.wire == 0 }
+            ?.varint
+            ?: throw PayloadException("Partition $name lacks new size")
+
+        val ops = fields
+            .filter { it.number == 8 && it.wire == 2 }
+            .map { parseOperation(it.bytes!!) }
+
         return Partition(name, size, ops)
     }
 
     private fun parseOperation(bytes: ByteArray): Operation {
         val fields = ProtoReader(bytes).readFields()
-        val type = fields.firstOrNull { it.number == 1 && it.wire == 0 }?.varint?.toInt() ?: throw PayloadException("Install operation has no type")
-        val extents = fields.filter { it.number == 4 && it.wire == 2 }.map { parseExtent(it.bytes!!) }
-        val dstLength = fields.firstOrNull { it.number == 5 && it.wire == 0 }?.varint ?: 0L
-        val dataOffset = fields.firstOrNull { it.number == 6 && it.wire == 0 }?.varint ?: 0L
-        val dataLength = fields.firstOrNull { it.number == 7 && it.wire == 0 }?.varint ?: 0L
-        val hash = fields.firstOrNull { it.number == 8 && it.wire == 2 }?.bytes ?: ByteArray(0)
+
+        val type = fields.firstOrNull {
+            it.number == 1 && it.wire == 0
+        }?.varint?.toInt()
+            ?: throw PayloadException("Install operation has no type")
+
+        val extents = fields
+            .filter { it.number == 6 && it.wire == 2 }
+            .map { parseExtent(it.bytes!!) }
+
+        val dstLength = fields.firstOrNull {
+            it.number == 7 && it.wire == 0
+        }?.varint ?: 0L
+
+        val dataOffset = fields.firstOrNull {
+            it.number == 2 && it.wire == 0
+        }?.varint ?: 0L
+
+        val dataLength = fields.firstOrNull {
+            it.number == 3 && it.wire == 0
+        }?.varint ?: 0L
+
+        val hash = fields.firstOrNull {
+            it.number == 8 && it.wire == 2
+        }?.bytes ?: ByteArray(0)
+
         return Operation(type, extents, dstLength, dataOffset, dataLength, hash)
     }
 
