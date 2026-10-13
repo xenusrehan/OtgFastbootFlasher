@@ -1,6 +1,6 @@
 # Tests
 
-Run: `./gradlew :core:test`, or offline `scripts/run-core-tests.sh`. At the time of writing: **205 tests, all passing**
+Run: `./gradlew :core:test`, or offline `scripts/run-core-tests.sh`. At the time of writing: **223 tests, all passing**
 (compiled with warnings as errors).
 
 | Area | Test classes |
@@ -15,8 +15,8 @@ Run: `./gradlew :core:test`, or offline `scripts/run-core-tests.sh`. At the time
 | Logging and redaction | `RedactorTest` |
 
 ## Mandatory safety tests (all in `OperationEngineSafetyTest` / `SafetyPolicyTest`)
-unknown device · mismatched product · CPH2661 `avalon` vs observed value blocks flash/erase/unlock (device receives zero
-destructive commands) · unknown partition erase · unlock without confirmation · corrupted/truncated archive · checksum
+unknown device · mismatched product · unverified Nord 4 profile blocks flash/erase/unlock even with a forged identity (device receives zero
+destructive commands) · no product name hard-coded in core sources · unknown partition erase · unlock without confirmation · corrupted/truncated archive · checksum
 mismatch · disconnect stops the sequence · failed operation never recorded as success · UI cannot bypass the safety
 module (reflection + source-scan checks) · reboot/mode change/reconnect forces re-verification · invalid plans never run.
 

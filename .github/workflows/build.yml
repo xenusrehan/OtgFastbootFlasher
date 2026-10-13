@@ -21,7 +21,7 @@ jobs:
       - uses: gradle/actions/wrapper-validation@v4
       - uses: gradle/actions/setup-gradle@v4
       - name: Run unit and safety tests
-        run: ./gradlew :core:test --stacktrace
+        run: chmod +x ./gradlew && ./gradlew :core:test --stacktrace
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
@@ -43,7 +43,7 @@ jobs:
       - name: Accept Android SDK licences
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Build debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: chmod +x ./gradlew && ./gradlew :app:assembleDebug --stacktrace
       - name: Checksums
         run: |
           cd app/build/outputs/apk/debug
@@ -83,7 +83,7 @@ jobs:
         run: echo "$OTG_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
       - name: Build signed release APK
         if: env.SKIP != '1'
-        run: ./gradlew :app:assembleRelease -Potg.keystore="$RUNNER_TEMP/release.jks" --stacktrace
+        run: chmod +x ./gradlew && ./gradlew :app:assembleRelease -Potg.keystore="$RUNNER_TEMP/release.jks" --stacktrace
       - name: Checksums
         if: env.SKIP != '1'
         run: |

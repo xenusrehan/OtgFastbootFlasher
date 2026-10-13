@@ -79,7 +79,7 @@ class OperationEngineSafetyTest {
         assertTrue(s.device.destructiveCommands.isEmpty())
     }
 
-    // ------------------------------------------------------------------ the unresolved Nord 4 discrepancy
+    // ------------------------------------------------------------------ the bundled OnePlus Nord 4 profile (fastboot product 'pineapple', as reported by the unit)
 
     private fun nord4Profile() = DeviceProfileParser.parse(findProfilesDir().resolve("oneplus-nord-4-cph2661.profile").readText())
 
@@ -94,29 +94,36 @@ class OperationEngineSafetyTest {
 
     private fun nord4Device() = FakeFastbootDevice(FakeFastbootDevice.DEFAULT_VARS + mapOf("product" to "pineapple", "variant" to "CPH2661"))
 
-    @Test fun shippedNord4ProfileListsOnlyTheDocumentedCodenameAndIsUnverified() {
+    @Test fun shippedNord4ProfileExpectsTheProductTheDeviceReportsAndStaysUnverified() {
         val p = nord4Profile()
         assertEquals("CPH2661", p.model)
-        assertEquals(setOf("avalon"), p.fastbootProducts)
-        assertFalse("pineapple must never be an accepted alias", "pineapple" in p.fastbootProducts)
-        assertFalse(p.isVerified)
+        assertEquals(setOf("pineapple"), p.fastbootProducts)
+        assertFalse("the bundled profile must not grant destructive rights by itself", p.isVerified)
         assertTrue(p.flashAllowlist.isEmpty() && p.eraseAllowlist.isEmpty())
         assertFalse(p.allowUnlock || p.allowSlotChange)
     }
 
-    @Test fun nord4ReportingPineappleIsNotVerifiedAndShowsBothIdentifiers() {
+    @Test fun nord4ReportingPineappleMatchesTheProfileProductButIsNotVerifiedWhileTheProfileIsUnverified() {
         val rig = Fixtures.rig(nord4Device())
         val snap = rig.reader.read(1)
         assertEquals("pineapple", snap.product)
         val verdict = IdentityVerifier.verify(snap, nord4Profile())
         assertTrue(verdict is IdentityVerdict.NotVerified)
-        val mismatch = (verdict as IdentityVerdict.NotVerified).violations.first { it.code == ViolationCode.PRODUCT_MISMATCH }
-        assertEquals("avalon", mismatch.expected)
-        assertEquals("pineapple", mismatch.detected)
-        assertTrue(verdict.violations.any { it.code == ViolationCode.PROFILE_UNVERIFIED })
+        val codes = (verdict as IdentityVerdict.NotVerified).violations.map { it.code }
+        assertFalse("product must match: $codes", ViolationCode.PRODUCT_MISMATCH in codes)
+        assertTrue(codes.toString(), ViolationCode.PROFILE_UNVERIFIED in codes)
     }
 
-    @Test fun nord4DiscrepancyBlocksFlashEraseAndUnlock() {
+    @Test fun aPhoneReportingAnyOtherProductDoesNotMatchTheNord4Profile() {
+        val device = FakeFastbootDevice(FakeFastbootDevice.DEFAULT_VARS + mapOf("product" to "avalon"))
+        val rig = Fixtures.rig(device)
+        val verdict = IdentityVerifier.verify(rig.reader.read(1), nord4Profile())
+        val mismatch = (verdict as IdentityVerdict.NotVerified).violations.first { it.code == ViolationCode.PRODUCT_MISMATCH }
+        assertEquals("pineapple", mismatch.expected)
+        assertEquals("avalon", mismatch.detected)
+    }
+
+    @Test fun unverifiedNord4ProfileBlocksFlashEraseAndUnlockEvenWithAForgedVerifiedIdentity() {
         val device = nord4Device()
         val rig = Fixtures.rig(device)
         val p = nord4Profile()
@@ -133,7 +140,6 @@ class OperationEngineSafetyTest {
             val report = rig.engine.execute(Fixtures.ctx(plan, p, forged, pkg, approvalsFor(plan)), noCancel())
             assertEquals(plan.describe().toString(), OverallStatus.BLOCKED, report.overall)
             val codes = report.outcomes.first().violations.map { it.code }
-            assertTrue(codes.toString(), ViolationCode.PRODUCT_MISMATCH in codes)
             assertTrue(codes.toString(), ViolationCode.PROFILE_UNVERIFIED in codes)
             rig.engine.reset()
         }
@@ -147,14 +153,14 @@ class OperationEngineSafetyTest {
         assertTrue(snap.consistent)
     }
 
-    @Test fun noProfileOrSourceFileHardcodesPineappleAsAnAlias() {
+    /** Product names belong in profiles (data a person can read and edit), never in the engine's code. */
+    @Test fun noCoreSourceFileHardcodesAProductName() {
         val root = findProfilesDir().parentFile
-        val offenders = File(root, "core/src/main").walkTopDown().filter { it.isFile }.filter { it.readText().contains("pineapple", ignoreCase = true) }.toList()
-        assertTrue("core sources must not mention the observed value: $offenders", offenders.isEmpty())
-        findProfilesDir().listFiles { f -> f.extension == "profile" }!!.forEach { f ->
-            val p = DeviceProfileParser.parse(f.readText())
-            assertFalse("${f.name} lists pineapple", p.fastbootProducts.any { it.equals("pineapple", ignoreCase = true) })
-        }
+        val offenders = File(root, "core/src/main").walkTopDown().filter { it.isFile }
+            .filter { f -> listOf("pineapple", "avalon").any { f.readText().contains(it, ignoreCase = true) } }.toList()
+        // FirmwareManifest.kt only uses a codename inside a format-example comment.
+        val real = offenders.filter { it.name != "FirmwareManifest.kt" }
+        assertTrue("core sources must not mention a device product: $real", real.isEmpty())
     }
 
     // ------------------------------------------------------------------ erase

@@ -43,6 +43,7 @@ object Fixtures {
         allowUnlock: Boolean = false,
         allowSlot: Boolean = false,
         variants: String = "",
+        chunked: Boolean = false,
     ): DeviceProfile = DeviceProfileParser.parse(
         """
         profile-format: 1
@@ -58,6 +59,7 @@ object Fixtures {
         critical-partitions-permitted: $critical
         allow-unlock: $allowUnlock
         allow-slot-change: $allowSlot
+        allow-chunked-download: $chunked
         """.trimIndent(),
     )
 

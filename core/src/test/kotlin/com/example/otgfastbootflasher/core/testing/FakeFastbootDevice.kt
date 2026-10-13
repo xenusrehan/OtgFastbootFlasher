@@ -17,6 +17,13 @@ class FakeFastbootDevice(vars: Map<String, String> = DEFAULT_VARS) : BulkTranspo
     val commands = mutableListOf<String>()
     /** Partition -> bytes that were flashed. */
     val flashed = mutableMapOf<String, ByteArray>()
+    /** Every successful flash, in order: partition and the bytes of that download (for multi-piece flashes). */
+    val flashLog = mutableListOf<Pair<String, ByteArray>>()
+    /** Fail every `flash:` command from this 0-based count onwards (-1 = never). */
+    var failFlashFromCount: Int = -1
+    /** Drop off the bus right after answering the n-th (0-based) successful `flash:` command (-1 = never). */
+    var dropAfterFlashNumber: Int = -1
+    private var flashCount = 0
 
     // ---- behaviours
     var failFlash: String? = null
@@ -117,10 +124,12 @@ class FakeFastbootDevice(vars: Map<String, String> = DEFAULT_VARS) : BulkTranspo
             cmd.startsWith("flash:") -> {
                 val part = cmd.removePrefix("flash:")
                 val data = downloaded
+                val nth = flashCount++
                 when {
+                    failFlashFromCount in 0..nth -> reply("FAILsimulated write failure")
                     failFlash != null -> reply("FAIL$failFlash")
                     data == null -> reply("FAILno data downloaded")
-                    else -> { flashed[part] = data; reply("INFOwriting $part"); reply("OKAY") }
+                    else -> { flashed[part] = data; flashLog += part to data; reply("INFOwriting $part"); reply("OKAY"); if (nth == dropAfterFlashNumber) dropAfterNextRead = true }
                 }
                 downloaded = null
             }

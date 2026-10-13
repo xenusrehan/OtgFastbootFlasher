@@ -1,6 +1,8 @@
 package com.example.otgfastbootflasher.core.fastboot
 
 import com.example.otgfastbootflasher.core.transport.BulkTransport
+import com.example.otgfastbootflasher.core.firmware.SparsePieceStream
+import com.example.otgfastbootflasher.core.firmware.SparsePlan
 import java.io.IOException
 import java.io.InputStream
 
@@ -98,6 +100,48 @@ class FastbootClient(
         if (dl is FastbootResult.Failed) return dl
         listener.onPointOfNoReturn()
         return execute("flash:$partition", config.longCommandTimeoutMs, listener)
+    }
+
+    /**
+     * Sends an image that is larger than the device's download limit as several sparse pieces, each followed by its own
+     * `flash:` command. Only the first piece can be cancelled: once it has been flashed the partition is partly written
+     * and stopping would leave it in a worse state than finishing. A failure after the first piece says so.
+     */
+    internal fun flashSparseUnchecked(
+        partition: String,
+        plan: SparsePlan,
+        source: InputStream,
+        cancel: CancelSignal,
+        listener: FastbootActivityListener,
+    ): FastbootResult {
+        requirePartitionName(partition)
+        val total = plan.totalBytes
+        var done = 0L
+        val infos = ArrayList<String>()
+        for ((i, piece) in plan.pieces.withIndex()) {
+            val label = "piece ${i + 1} of ${plan.pieces.size}"
+            val base = done
+            val shifted = object : FastbootActivityListener {
+                override fun onInfo(message: String) = listener.onInfo(message)
+                override fun onTransfer(bytesDone: Long, bytesTotal: Long) = listener.onTransfer(base + bytesDone, total)
+                override fun onPointOfNoReturn() = listener.onPointOfNoReturn()
+            }
+            val signal = if (i == 0) cancel else CancelSignal.NEVER
+            val dl = downloadUnchecked(piece.size, SparsePieceStream(piece, source), signal, shifted)
+            if (dl is FastbootResult.Failed) return partial(i, label, dl, infos)
+            if (i == 0) listener.onPointOfNoReturn()
+            val fl = execute("flash:$partition", config.longCommandTimeoutMs, listener)
+            if (fl is FastbootResult.Failed) return partial(i, label, fl, infos)
+            infos += fl.infos
+            done += piece.size
+        }
+        return FastbootResult.Okay("flashed in ${plan.pieces.size} pieces", infos)
+    }
+
+    private fun partial(index: Int, label: String, failed: FastbootResult.Failed, infos: List<String>): FastbootResult.Failed {
+        val note = if (index == 0) "" else
+            " The partition is now PARTLY written (earlier pieces were flashed). Do not reboot into it; flash the whole image again."
+        return FastbootResult.Failed("$label: ${failed.message}.$note".replace("..", "."), infos + failed.infos)
     }
 
     internal fun eraseUnchecked(partition: String, listener: FastbootActivityListener): FastbootResult {

@@ -14,7 +14,7 @@ This project was written in an environment that could not reach the Android SDK 
 
 | Part | Status |
 |---|---|
-| `core/` (protocol, safety policy, firmware inspection, operation engine, ADB framing) | **Compiled and tested**: 205 JUnit tests pass (`scripts/run-core-tests.sh`) |
+| `core/` (protocol, safety policy, firmware inspection, operation engine, ADB framing) | **Compiled and tested**: 223 JUnit tests pass (`scripts/run-core-tests.sh`) |
 | `app/` (USB host, Compose UI, view model) | **Written but never compiled.** Expect to fix compile errors on the first build. |
 | Gradle build (`./gradlew`) / dependency versions | **Never run.** Versions (AGP 8.7.3, Kotlin 2.0.21, Compose BOM 2024.12.01) were chosen from memory and not resolved. |
 | APK | **Not built here.** Build it with the CI workflow or Android Studio (below). |
@@ -84,3 +84,9 @@ Logs are redacted (serials masked) and exported only when you press "Save redact
 
 ## Licence
 No licence has been chosen for this project's own code. Third-party components are listed in `THIRD_PARTY_NOTICES.md`.
+
+## OTA `payload.bin` import (development feature)
+
+When importing a ZIP that contains exactly one `payload.bin`, the importer now attempts to reconstruct partition image files into app-private cache. It supports full-image payload operations `REPLACE`, `REPLACE_BZ`, `REPLACE_XZ`, `ZERO`, and `DISCARD`, with manifest/extent bounds checks and operation-data SHA-256 validation when supplied. It rejects source-dependent delta operations and unsupported operation types before writing image outputs.
+
+This is **payload extraction, not a universal ROM flasher**. Extracted images still go through the normal firmware/package checks and operation planner. A payload may include partitions that must not be flashed directly, may require Fastbootd, may be too large for the current Fastboot transfer implementation, or may not match the connected device. Do not relock the bootloader based only on successful extraction. This feature has not yet been validated against real OnePlus OTA packages or a physical device.

@@ -8,6 +8,10 @@ import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import com.example.otgfastbootflasher.core.firmware.BoundedIo
 import com.example.otgfastbootflasher.core.firmware.FirmwareLoader
+import com.example.otgfastbootflasher.core.firmware.PayloadBinExtractor
+import com.example.otgfastbootflasher.core.firmware.Sha256
+import com.example.otgfastbootflasher.core.firmware.FirmwareCompatibility
+import com.example.otgfastbootflasher.core.firmware.PackageProblem
 import com.example.otgfastbootflasher.core.firmware.FirmwarePackage
 import com.example.otgfastbootflasher.core.firmware.ImageSource
 import com.example.otgfastbootflasher.core.firmware.PackageKind
@@ -40,10 +44,10 @@ class FirmwareImporter(private val app: Application) {
     private val cacheDir: File get() = File(app.cacheDir, "firmware").also { it.mkdirs() }
 
     fun clearTemporaryFiles() {
-        cacheDir.listFiles()?.forEach { it.delete() }
+        cacheDir.listFiles()?.forEach { child -> if (child.isDirectory) child.deleteRecursively() else child.delete() }
     }
 
-    fun temporaryBytes(): Long = cacheDir.listFiles()?.sumOf { it.length() } ?: 0L
+    fun temporaryBytes(): Long = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
     fun loadImage(uri: Uri, progress: (String, Long, Long) -> Unit): FirmwarePackage {
         val (name, size) = describe(uri)
@@ -78,6 +82,36 @@ class FirmwareImporter(private val app: Application) {
         } catch (e: IOException) {
             target.delete()
             throw ImportException("Could not copy the archive: ${e.message}")
+        }
+        val containsPayload = try {
+            java.util.zip.ZipFile(target).use { zip ->
+                val entries = zip.entries()
+                var found = 0
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (!entry.isDirectory && entry.name.substringAfterLast('/') == "payload.bin") found++
+                }
+                found > 0
+            }
+        } catch (e: IOException) {
+            target.delete()
+            throw ImportException("Could not inspect archive: ${e.message}")
+        }
+        if (containsPayload) {
+            val outputDir = File(cacheDir, "payload-images-${UUID.randomUUID()}")
+            try {
+                val extracted = PayloadBinExtractor.extractFromZip(target, outputDir, progress = progress)
+                val loaded = FirmwareLoader.loadDirectory(outputDir, progress)
+                val outerHash = target.inputStream().use { Sha256.digest(it) { bytes -> progress("Hashing $name", bytes, target.length()) }.first }
+                val warnings = extracted.warnings.map { PackageProblem(it, blocking = false) }
+                val ignored = loaded.ignoredExecutables + "payload.bin (decoded into ${extracted.partitions.size} partition images; payload itself is never executed)"
+                return FirmwarePackage(PackageKind.ZIP, name, loaded.images, FirmwareCompatibility.NONE, loaded.problems + warnings, outerHash, ignored)
+            } catch (e: Exception) {
+                outputDir.deleteRecursively()
+                target.delete()
+                if (e is ImportException) throw e
+                throw ImportException("Could not extract payload.bin safely: ${e.message ?: e.javaClass.simpleName}")
+            }
         }
         val pkg = FirmwareLoader.loadZip(target, progress)
         // Re-label with the user's file name instead of the random temporary name.

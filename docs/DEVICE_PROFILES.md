@@ -18,6 +18,7 @@ erase-allowlist: cache                  # partitions that may be erased (empty =
 critical-partitions-permitted:          # boot-chain/calibration/user-data partitions this reviewed procedure allows
 allow-unlock: false                     # default false
 allow-slot-change: false                # default false
+allow-chunked-download: false           # default false; true lets an image bigger than max-download-size be sent in sparse pieces
 notes: free text
 ```
 `#` starts a comment line.
@@ -41,5 +42,5 @@ notes: free text
 5. Review it with someone else. The app cannot check that the evidence is true.
 
 ## Included profiles
-- `oneplus-nord-4-cph2661.profile`: **unverified.** Documentation gives the codename `avalon`; a unit was observed
-  reporting a different Fastboot product value. The discrepancy is unresolved, so the profile allows nothing destructive.
+- `oneplus-nord-4-cph2661.profile`: **unverified.** Matches the Fastboot product `pineapple`, which is what a unit reports
+  (`avalon` is the community name). It allows nothing destructive; import your own reviewed profile to flash.

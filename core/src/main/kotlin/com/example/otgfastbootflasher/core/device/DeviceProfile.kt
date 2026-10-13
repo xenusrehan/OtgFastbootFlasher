@@ -29,6 +29,8 @@ data class DeviceProfile(
     val allowUnlock: Boolean,
     val allowSlotChange: Boolean,
     val notes: String?,
+    /** Whether an image larger than the device's download limit may be sent in sparse pieces. Default false. */
+    val allowChunkedDownload: Boolean = false,
 ) {
     val isVerified: Boolean get() = verification == Verification.VERIFIED
 }
@@ -41,7 +43,7 @@ object DeviceProfileParser {
     private val KEYS = setOf(
         "profile-format", "id", "marketing-name", "model", "fastboot-product", "fastboot-variant", "verification",
         "evidence", "flash-allowlist", "erase-allowlist", "critical-partitions-permitted", "allow-unlock",
-        "allow-slot-change", "notes",
+        "allow-slot-change", "allow-chunked-download", "notes",
     )
 
     /** Strict parser: unknown keys, duplicate keys, bad values and VERIFIED-without-evidence are all errors. */
@@ -94,6 +96,7 @@ object DeviceProfileParser {
             allowUnlock = bool(map["allow-unlock"], "allow-unlock"),
             allowSlotChange = bool(map["allow-slot-change"], "allow-slot-change"),
             notes = map["notes"]?.takeIf { it.isNotBlank() },
+            allowChunkedDownload = bool(map["allow-chunked-download"], "allow-chunked-download"),
         )
     }
 

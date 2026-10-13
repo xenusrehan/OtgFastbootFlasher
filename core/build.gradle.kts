@@ -19,6 +19,8 @@ kotlin {
 // The core module is deliberately free of Android and third-party runtime dependencies so that all safety logic can be
 // unit-tested on a plain JVM against a fake device.
 dependencies {
+    implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation("org.tukaani:xz:1.10")
     testImplementation("junit:junit:4.13.2")
 }
 

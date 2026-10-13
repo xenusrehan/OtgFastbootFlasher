@@ -24,8 +24,8 @@ android {
         // API 26 (Android 8.0): USB host API is old, but 26+ covers essentially every tablet in use and keeps APIs simple.
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     signingConfigs {

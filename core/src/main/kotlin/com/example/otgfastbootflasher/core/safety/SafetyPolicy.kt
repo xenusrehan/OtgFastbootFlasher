@@ -107,10 +107,10 @@ class SafetyPolicy private constructor(val config: SafetyConfig) {
         val max = snap.maxDownloadSize
         if (max == null) {
             v += Violation(ViolationCode.IMAGE_TOO_LARGE, "The device did not report max-download-size, so the image size cannot be checked")
-        } else if (step.imageSize > max) {
+        } else if (step.imageSize > max && !profile.allowChunkedDownload) {
             v += Violation(
                 ViolationCode.IMAGE_TOO_LARGE,
-                "Image is ${step.imageSize} bytes but the device accepts at most $max per download (sparse splitting is not implemented)",
+                "Image is ${step.imageSize} bytes but the device accepts at most $max per download, and profile '${profile.id}' does not allow sending it in pieces (allow-chunked-download)",
                 expected = max.toString(), detected = step.imageSize.toString(),
             )
         }
