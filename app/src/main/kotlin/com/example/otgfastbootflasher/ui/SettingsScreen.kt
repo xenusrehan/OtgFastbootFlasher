@@ -84,7 +84,7 @@ fun SettingsScreen(vm: AppViewModel) {
 
         SectionCard("About") {
             KeyValue("Application id", context.packageName)
-            KeyValue("Version", "0.1.0 (not tested on real hardware)")
+            KeyValue("Version", "${BuildConfig.VERSION_NAME} (not tested on real hardware)")
             Text("See THIRD_PARTY_NOTICES.md and KNOWN_LIMITATIONS.md in the source project. No profile is verified out of the box, so flashing is disabled until you add one.", style = MaterialTheme.typography.bodySmall)
         }
     }
