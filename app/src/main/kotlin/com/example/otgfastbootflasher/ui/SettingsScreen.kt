@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.otgfastbootflasher.BuildConfig
 import com.example.otgfastbootflasher.AppViewModel
 
 @Composable
