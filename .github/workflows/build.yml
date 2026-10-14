@@ -27,6 +27,66 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: core-test-report
+
+  apk:
+    name: Debug APK
+    needs: core-tests
+    runs-on: ubuntu-latest
+    env:
+      OTG_KEYSTORE_B64: ${{ secrets.OTG_KEYSTORE_B64 }}
+      OTG_KEYSTORE_PASSWORD: ${{ secrets.OTG_KEYSTORE_PASSWORD }}
+      OTG_KEY_ALIAS: ${{ secrets.OTG_KEY_ALIAS }}
+      OTG_KEY_PASSWORD: ${{ secrets.OTG_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate signing secrets
+        run: |
+          for name in OTG_KEYSTORE_B64 OTG_KEYSTORE_PASSWORD OTG_KEY_ALIAS OTG_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required repository secret: $name"
+              exit 1
+            fi
+          done
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept Android SDK licences
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Decode persistent debug keystore
+        run: |
+          umask 077
+          printf '%s' "$OTG_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/otg-debug.jks"
+          test -s "$RUNNER_TEMP/otg-debug.jks"
+          echo "OTG_KEYSTORE=$RUNNER_TEMP/otg-debug.jks" >> "$GITHUB_ENV"
+
+      - name: Build debug APK with persistent signing
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug \
+            -Potg.keystorePassword="$OTG_KEYSTORE_PASSWORD" \
+            -Potg.keyAlias="$OTG_KEY_ALIAS" \
+            -Potg.keyPassword="$OTG_KEY_PASSWORD" \
+            --stacktrace
+
+      - name: Checksums
+        run: |
+          cd app/build/outputs/apk/debug
+          sha256sum *.apk | tee SHA256SUMS.txt
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: otg-fastboot-flasher-debug
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/debug/SHA256SUMS.txt
           path: core/build/reports/tests/test/
 
   apk:

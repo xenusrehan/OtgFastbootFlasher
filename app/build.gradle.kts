@@ -24,12 +24,18 @@ android {
         // API 26 (Android 8.0): USB host API is old, but 26+ covers essentially every tablet in use and keeps APIs simple.
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
     }
 
     signingConfigs {
         if (keystorePath.isPresent && keystorePassword.isPresent && keyAliasProp.isPresent && keyPasswordProp.isPresent) {
+            create("persistentDebug") {
+                storeFile = file(keystorePath.get())
+                storePassword = keystorePassword.get()
+                keyAlias = keyAliasProp.get()
+                keyPassword = keyPasswordProp.get()
+            }
             create("release") {
                 storeFile = file(keystorePath.get())
                 storePassword = keystorePassword.get()
@@ -42,6 +48,8 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            // CI uses the persistent key; local builds retain Gradle's default debug key.
+            signingConfigs.findByName("persistentDebug")?.let { signingConfig = it }
         }
         release {
             isMinifyEnabled = true
