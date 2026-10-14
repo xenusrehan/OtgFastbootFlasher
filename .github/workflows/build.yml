@@ -27,6 +27,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: core-test-report
+          path: core/build/reports/tests/test/
 
   apk:
     name: Debug APK
