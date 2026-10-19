@@ -40,54 +40,99 @@ jobs:
       OTG_KEY_PASSWORD: ${{ secrets.OTG_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Validate signing secrets
-        run: |
-          for name in OTG_KEYSTORE_B64 OTG_KEYSTORE_PASSWORD OTG_KEY_ALIAS OTG_KEY_PASSWORD; do
-            if [ -z "${!name}" ]; then
-              echo "::error::Missing required repository secret: $name"
-              exit 1
-            fi
-          done
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-
+      - name: Prepare persistent debug signing (optional)
+        id: signing
+        run: |
+          # With all four secrets the APK is signed with YOUR key, so every build can update the previous one in place.
+          # Without them the build still succeeds, but GitHub's throw-away debug key is used: that APK cannot update an
+          # APK signed with a different key (Android refuses; uninstall first). The artifact name says which one you got.
+          missing=""
+          for name in OTG_KEYSTORE_B64 OTG_KEYSTORE_PASSWORD OTG_KEY_ALIAS OTG_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning title=Temporary debug key::Secrets not set:$missing. Building with GitHub's temporary debug key (see docs/CI_SIGNING.md)."
+            echo "persistent=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s' "$OTG_KEYSTORE_B64" | tr -d ' \r\n' | base64 --decode > "$RUNNER_TEMP/otg-debug.jks" \
+            || { echo "::error title=Bad OTG_KEYSTORE_B64::The secret is not valid base64. Re-create it with scripts/make-debug-keystore.sh"; exit 1; }
+          test -s "$RUNNER_TEMP/otg-debug.jks" \
+            || { echo "::error title=Bad OTG_KEYSTORE_B64::The secret decoded to an empty file."; exit 1; }
+          # Check the keystore password, the alias AND the key password now, so a typo is reported in plain words
+          # instead of as a cryptic failure at the end of a long build.
+          keytool -list -keystore "$RUNNER_TEMP/otg-debug.jks" -storepass:env OTG_KEYSTORE_PASSWORD -alias "$OTG_KEY_ALIAS" > "$RUNNER_TEMP/ks-check.txt" 2>&1 \
+            || { cat "$RUNNER_TEMP/ks-check.txt"; echo "::error title=Keystore check failed::Wrong OTG_KEYSTORE_PASSWORD, wrong OTG_KEY_ALIAS, or the file is not a keystore (see lines above)."; exit 1; }
+          keytool -certreq -keystore "$RUNNER_TEMP/otg-debug.jks" -storepass:env OTG_KEYSTORE_PASSWORD -alias "$OTG_KEY_ALIAS" -keypass:env OTG_KEY_PASSWORD -file "$RUNNER_TEMP/ks-check.csr" > "$RUNNER_TEMP/ks-check.txt" 2>&1 \
+            || { cat "$RUNNER_TEMP/ks-check.txt"; echo "::error title=Key password check failed::OTG_KEY_PASSWORD does not unlock the key. For a PKCS12 keystore it must equal OTG_KEYSTORE_PASSWORD."; exit 1; }
+          echo "OTG_KEYSTORE=$RUNNER_TEMP/otg-debug.jks" >> "$GITHUB_ENV"
+          echo "persistent=true" >> "$GITHUB_OUTPUT"
       - uses: gradle/actions/setup-gradle@v4
-
       - name: Accept Android SDK licences
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-
-      - name: Decode persistent debug keystore
+      - name: Build debug APK
+        env:
+          PERSISTENT: ${{ steps.signing.outputs.persistent }}
         run: |
-          umask 077
-          printf '%s' "$OTG_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/otg-debug.jks"
-          test -s "$RUNNER_TEMP/otg-debug.jks"
-          echo "OTG_KEYSTORE=$RUNNER_TEMP/otg-debug.jks" >> "$GITHUB_ENV"
-
-      - name: Build debug APK with persistent signing
-        run: |
+          set -o pipefail
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug \
-            -Potg.keystorePassword="$OTG_KEYSTORE_PASSWORD" \
-            -Potg.keyAlias="$OTG_KEY_ALIAS" \
-            -Potg.keyPassword="$OTG_KEY_PASSWORD" \
-            --stacktrace
-
-      - name: Checksums
+          args=(:app:assembleDebug --stacktrace)
+          if [ "$PERSISTENT" = "true" ]; then
+            args+=("-Potg.keystorePassword=$OTG_KEYSTORE_PASSWORD" "-Potg.keyAlias=$OTG_KEY_ALIAS" "-Potg.keyPassword=$OTG_KEY_PASSWORD")
+          fi
+          ./gradlew "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - name: Checksums and signing certificate
         run: |
           cd app/build/outputs/apk/debug
           sha256sum *.apk | tee SHA256SUMS.txt
-
-      - name: Upload APK
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)"
+          if [ -n "$apksigner" ]; then
+            "$apksigner" verify --print-certs *.apk 2>&1 | grep -E "certificate SHA-256 digest|Verifies" | tee -a SHA256SUMS.txt || true
+          fi
+      - name: Show the first errors in the run summary
+        if: failure()
+        run: |
+          {
+            echo "### Debug APK build failed"
+            echo
+            echo "Copy the lines below into the chat. The full log is in the artifact build-log."
+            echo
+            echo '```'
+            if [ -f "$RUNNER_TEMP/build.log" ]; then
+              grep -E "^e: |FAILURE: Build failed|What went wrong|Execution failed|Could not (resolve|find|get)|Keystore|AAPT|error:" "$RUNNER_TEMP/build.log" | head -40
+            else
+              echo "The build did not start. Open the failed step above (signing preparation) and read its message."
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
+      - name: Upload APK (signed with your persistent key)
+        if: steps.signing.outputs.persistent == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: otg-fastboot-flasher-debug
           path: |
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/apk/debug/SHA256SUMS.txt
+      - name: Upload APK (temporary GitHub debug key)
+        if: steps.signing.outputs.persistent != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: otg-fastboot-flasher-debug-TEMPORARY-KEY
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/debug/SHA256SUMS.txt
+
   release:
     name: Signed release APK (only if signing secrets exist)
     needs: core-tests
