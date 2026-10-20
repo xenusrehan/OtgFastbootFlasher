@@ -13,7 +13,12 @@ The workflow therefore supports an optional, persistent key of your own:
 | Missing or incomplete | Still builds, with GitHub's temporary key, and prints a warning | `otg-fastboot-flasher-debug-TEMPORARY-KEY` |
 | All four but wrong | Stops in the **Prepare persistent debug signing** step with a plain-words message | (none) |
 
-A build never fails just because the secrets are missing. If it fails, open the run: the **summary** shows the first
+There are two jobs. **Debug APK** (package `...otgfastbootflasher.debug`) is for testing. **Signed release APK**
+(package `...otgfastbootflasher`, minified, artifact `otg-fastboot-flasher-release`) runs on every push as well as on a
+manual run, and always needs all four secrets, because an unsigned release APK cannot be installed. The two install
+side by side. The release job checks the signature with `apksigner` and records the certificate in `SIGNING.txt`.
+
+The debug job never fails just because the secrets are missing. If it fails, open the run: the **summary** shows the first
 errors, and the `build-log` artifact holds the whole log.
 
 ## One-time setup (works on a tablet with Termux)

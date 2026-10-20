@@ -134,9 +134,10 @@ jobs:
             app/build/outputs/apk/debug/SHA256SUMS.txt
 
   release:
-    name: Signed release APK (only if signing secrets exist)
+    name: Signed release APK
     needs: core-tests
-    if: github.event_name == 'workflow_dispatch'
+    # Runs on every push and on manual runs. Not on pull requests: GitHub does not give secrets to pull requests from forks.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     env:
       OTG_KEYSTORE_B64: ${{ secrets.OTG_KEYSTORE_B64 }}
@@ -145,32 +146,78 @@ jobs:
       OTG_KEY_PASSWORD: ${{ secrets.OTG_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check for signing secrets
-        run: |
-          if [ -z "$OTG_KEYSTORE_B64" ]; then echo "No signing keystore secret configured: skipping release build."; echo "SKIP=1" >> "$GITHUB_ENV"; fi
       - uses: actions/setup-java@v4
-        if: env.SKIP != '1'
         with:
           distribution: temurin
           java-version: 17
+      - name: Prepare release signing
+        id: signing
+        run: |
+          # A release APK without a key is UNSIGNED and cannot be installed, so unlike the debug job there is no
+          # fallback: missing secrets make this job fail loudly instead of quietly producing nothing.
+          missing=""
+          for name in OTG_KEYSTORE_B64 OTG_KEYSTORE_PASSWORD OTG_KEY_ALIAS OTG_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error title=Release needs signing secrets::Not set:$missing. Create them (docs/CI_SIGNING.md); the debug APK job is not affected."
+            exit 1
+          fi
+          printf '%s' "$OTG_KEYSTORE_B64" | tr -d ' \r\n' | base64 --decode > "$RUNNER_TEMP/release.jks" \
+            || { echo "::error title=Bad OTG_KEYSTORE_B64::The secret is not valid base64. Re-create it with scripts/make-debug-keystore.sh"; exit 1; }
+          test -s "$RUNNER_TEMP/release.jks" \
+            || { echo "::error title=Bad OTG_KEYSTORE_B64::The secret decoded to an empty file."; exit 1; }
+          keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass:env OTG_KEYSTORE_PASSWORD -alias "$OTG_KEY_ALIAS" > "$RUNNER_TEMP/ks-check.txt" 2>&1 \
+            || { cat "$RUNNER_TEMP/ks-check.txt"; echo "::error title=Keystore check failed::Wrong OTG_KEYSTORE_PASSWORD, wrong OTG_KEY_ALIAS, or the file is not a keystore (see lines above)."; exit 1; }
+          keytool -certreq -keystore "$RUNNER_TEMP/release.jks" -storepass:env OTG_KEYSTORE_PASSWORD -alias "$OTG_KEY_ALIAS" -keypass:env OTG_KEY_PASSWORD -file "$RUNNER_TEMP/ks-check.csr" > "$RUNNER_TEMP/ks-check.txt" 2>&1 \
+            || { cat "$RUNNER_TEMP/ks-check.txt"; echo "::error title=Key password check failed::OTG_KEY_PASSWORD does not unlock the key. For a PKCS12 keystore it must equal OTG_KEYSTORE_PASSWORD."; exit 1; }
+          echo "OTG_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@v4
-        if: env.SKIP != '1'
-      - name: Decode keystore
-        if: env.SKIP != '1'
-        run: echo "$OTG_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+      - name: Accept Android SDK licences
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Build signed release APK
-        if: env.SKIP != '1'
-        run: chmod +x ./gradlew && ./gradlew :app:assembleRelease -Potg.keystore="$RUNNER_TEMP/release.jks" --stacktrace
-      - name: Checksums
-        if: env.SKIP != '1'
+        run: |
+          set -o pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease --stacktrace 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - name: Verify the APK is signed, and print checksums
         run: |
           cd app/build/outputs/apk/release
+          ls -l *.apk
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)"
+          test -n "$apksigner" || { echo "::error::apksigner not found on this runner"; exit 1; }
+          # Fails the job if the APK is unsigned or its signature is broken.
+          "$apksigner" verify --print-certs *.apk | tee SIGNING.txt
           sha256sum *.apk | tee SHA256SUMS.txt
+          grep -E "certificate SHA-256 digest" SIGNING.txt >> SHA256SUMS.txt
+      - name: Show the first errors in the run summary
+        if: failure()
+        run: |
+          {
+            echo "### Release APK build failed"
+            echo
+            echo "Copy the lines below into the chat. The full log is in the artifact release-build-log."
+            echo
+            echo '```'
+            if [ -f "$RUNNER_TEMP/build.log" ]; then
+              grep -E "^e: |FAILURE: Build failed|What went wrong|Execution failed|Could not (resolve|find|get)|Keystore|AAPT|R8|Missing class|error:" "$RUNNER_TEMP/build.log" | head -40
+            else
+              echo "The build did not start. Open the failed step above (release signing) and read its message."
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-build-log
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
       - name: Upload release APK
-        if: env.SKIP != '1'
         uses: actions/upload-artifact@v4
         with:
           name: otg-fastboot-flasher-release
           path: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/release/SHA256SUMS.txt
+            app/build/outputs/apk/release/SIGNING.txt
