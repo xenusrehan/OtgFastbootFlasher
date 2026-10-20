@@ -9,6 +9,17 @@ plugins {
 // The Kotlin package ("namespace") stays com.example.otgfastbootflasher; only the installed identity changes.
 val appId = providers.gradleProperty("otg.applicationId").orElse("com.example.otgfastbootflasher")
 
+// Single source of truth for the app version: edit version.properties, nothing else (see docs/VERSIONING.md).
+// GitHub builds append "+b<run number>.<commit>" so every build identifies itself on the About screen.
+val otgVersionProps = java.util.Properties().apply {
+    rootProject.file("version.properties").inputStream().use { load(it) }
+}
+val otgVersionCode: Int = otgVersionProps.getProperty("versionCode").trim().toInt()
+val otgBaseName: String = otgVersionProps.getProperty("versionName").trim()
+val otgBuildSuffix: String = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.let { run ->
+    "+b$run." + (providers.environmentVariable("GITHUB_SHA").orNull?.take(7) ?: "local")
+} ?: ""
+
 // Release signing is read from Gradle properties / environment so no key ever lives in the repository.
 val keystorePath = providers.gradleProperty("otg.keystore").orElse(providers.environmentVariable("OTG_KEYSTORE"))
 val keystorePassword = providers.gradleProperty("otg.keystorePassword").orElse(providers.environmentVariable("OTG_KEYSTORE_PASSWORD"))
@@ -24,8 +35,8 @@ android {
         // API 26 (Android 8.0): USB host API is old, but 26+ covers essentially every tablet in use and keeps APIs simple.
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = otgVersionCode
+        versionName = otgBaseName + otgBuildSuffix
     }
 
     signingConfigs {
