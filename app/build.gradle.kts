@@ -1,3 +1,4 @@
+import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -11,7 +12,7 @@ val appId = providers.gradleProperty("otg.applicationId").orElse("com.example.ot
 
 // Single source of truth for the app version: edit version.properties, nothing else (see docs/VERSIONING.md).
 // GitHub builds append "+b<run number>.<commit>" so every build identifies itself on the About screen.
-val otgVersionProps = java.util.Properties().apply {
+val otgVersionProps = Properties().apply {
     rootProject.file("version.properties").inputStream().use { load(it) }
 }
 val otgVersionCode: Int = otgVersionProps.getProperty("versionCode").trim().toInt()
