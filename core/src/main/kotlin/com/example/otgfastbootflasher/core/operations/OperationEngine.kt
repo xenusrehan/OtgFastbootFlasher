@@ -286,6 +286,7 @@ class OperationEngine(
                 RebootTarget.NORMAL -> client.reboot()
                 RebootTarget.BOOTLOADER -> client.rebootBootloader()
                 RebootTarget.FASTBOOTD -> client.rebootFastbootd()
+                RebootTarget.RECOVERY, RebootTarget.SIDELOAD -> client.rebootRecovery()
             }
         } catch (e: TransportDisconnectedException) {
             return StepOutcome(step, StepStatus.UNCONFIRMED, "The device disconnected before acknowledging the reboot; it probably rebooted but this was not confirmed")

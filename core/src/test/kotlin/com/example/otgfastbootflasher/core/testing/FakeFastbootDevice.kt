@@ -139,7 +139,7 @@ class FakeFastbootDevice(vars: Map<String, String> = DEFAULT_VARS) : BulkTranspo
                 else -> { if (!unlockDoesNotTakeEffect) vars["unlocked"] = "yes"; reply("OKAY") }
             }
             cmd.startsWith("set_active:") -> { vars["current-slot"] = cmd.removePrefix("set_active:"); reply("OKAY") }
-            cmd == "reboot" || cmd == "reboot-bootloader" || cmd == "reboot-fastboot" -> {
+            cmd == "reboot" || cmd == "reboot-bootloader" || cmd == "reboot-fastboot" || cmd == "reboot-recovery" -> {
                 if (failReboot != null) reply("FAIL$failReboot") else {
                     reply("OKAY")
                     if (!rebootLeavesBusOpen) dropAfterNextRead = true

@@ -31,8 +31,13 @@ data class DeviceProfile(
     val notes: String?,
     /** Whether an image larger than the device's download limit may be sent in sparse pieces. Default false. */
     val allowChunkedDownload: Boolean = false,
+    /** Whether recovery ADB sideload is permitted for this profile. Default false. */
+    val allowSideload: Boolean = false,
+    /** Optional explicit recovery/sideload device identifiers; when empty, [fastbootProducts] are used. */
+    val sideloadDevices: Set<String> = emptySet(),
 ) {
     val isVerified: Boolean get() = verification == Verification.VERIFIED
+    val acceptedSideloadDevices: Set<String> get() = if (sideloadDevices.isNotEmpty()) sideloadDevices else fastbootProducts
 }
 
 class ProfileFormatException(message: String) : Exception(message)
@@ -43,7 +48,7 @@ object DeviceProfileParser {
     private val KEYS = setOf(
         "profile-format", "id", "marketing-name", "model", "fastboot-product", "fastboot-variant", "verification",
         "evidence", "flash-allowlist", "erase-allowlist", "critical-partitions-permitted", "allow-unlock",
-        "allow-slot-change", "allow-chunked-download", "notes",
+        "allow-slot-change", "allow-chunked-download", "allow-sideload", "sideload-devices", "notes",
     )
 
     /** Strict parser: unknown keys, duplicate keys, bad values and VERIFIED-without-evidence are all errors. */
@@ -69,6 +74,8 @@ object DeviceProfileParser {
         products.forEach { if (!PRODUCT.matches(it)) throw ProfileFormatException("Invalid fastboot-product '$it'") }
         val variants = list(map["fastboot-variant"])
         variants.forEach { if (!PRODUCT.matches(it)) throw ProfileFormatException("Invalid fastboot-variant '$it'") }
+        val sideloadDevs = list(map["sideload-devices"])
+        sideloadDevs.forEach { if (!PRODUCT.matches(it)) throw ProfileFormatException("Invalid sideload-devices '$it'") }
 
         val verification = when (map["verification"]?.lowercase()) {
             "unverified" -> Verification.UNVERIFIED
@@ -97,6 +104,8 @@ object DeviceProfileParser {
             allowSlotChange = bool(map["allow-slot-change"], "allow-slot-change"),
             notes = map["notes"]?.takeIf { it.isNotBlank() },
             allowChunkedDownload = bool(map["allow-chunked-download"], "allow-chunked-download"),
+            allowSideload = bool(map["allow-sideload"], "allow-sideload"),
+            sideloadDevices = sideloadDevs.toSet(),
         )
     }
 

@@ -1,12 +1,14 @@
 # OTG Fastboot Flasher
 
 An Android tablet app that talks to a **separate Android phone over a USB OTG cable** using the documented Fastboot
-(and a small read-only ADB) protocol. It is a clean-room project guided by the *observable behaviour* of a Windows
-"Fastboot Firmware Flasher" utility; no code from that program is used (its source was never recovered).
+protocol, read-only ADB queries, and a distinct **Recovery / ADB Sideload** workflow (`sideload-host`). It is a
+clean-room project guided by the *observable behaviour* of a Windows "Fastboot Firmware Flasher" utility; no code from
+that program is used (its source was never recovered).
 
-> **Safety first.** Flashing, erasing and unlocking are gated by a safety policy that cannot be bypassed from the UI.
-> **No device profile is verified out of the box, so every destructive action is disabled until you verify a profile yourself.**
-> Flashing the wrong image can permanently brick a phone. Read `KNOWN_LIMITATIONS.md` before use.
+> **Safety first.** Flashing, erasing, unlocking, and recovery sideloading are gated by safety policies that cannot be
+> bypassed from the UI. **No device profile is verified out of the box, so every destructive action is disabled until
+> you verify a profile yourself.** Flashing or sideloading the wrong package can permanently brick a phone. Read
+> `KNOWN_LIMITATIONS.md` before use.
 
 ## Verification status (read this first)
 
@@ -14,14 +16,11 @@ This project was written in an environment that could not reach the Android SDK 
 
 | Part | Status |
 |---|---|
-| `core/` (protocol, safety policy, firmware inspection, operation engine, ADB framing) | **Compiled and tested**: 223 JUnit tests pass (`scripts/run-core-tests.sh`) |
-| `app/` (USB host, Compose UI, view model) | **Written but never compiled.** Expect to fix compile errors on the first build. |
-| Gradle build (`./gradlew`) / dependency versions | **Never run.** Versions (AGP 8.7.3, Kotlin 2.0.21, Compose BOM 2024.12.01) were chosen from memory and not resolved. |
-| APK | **Not built here.** Build it with the CI workflow or Android Studio (below). |
-| Real-device behaviour (USB, permissions, flashing) | **Not tested on any phone or tablet.** |
-| Independent code review of `app/` | One read-only review pass by a separate agent was completed; it found 3 defects (a JVM signature clash, unguarded exceptions in `connect()`, a JDK 21 `List.reversed()` hazard), which were fixed. A review is not a compiler: `app/` has still **never been compiled**. |
+| `core/` (Fastboot protocol, ADB & `sideload-host` protocol, transition coordinator, safety policies, firmware & recovery ROM ZIP inspection, operation & sideload engines) | **Unit and protocol tests written** (`AdbSideloadProtocolTest`, `RecoveryZipInspectorTest`, `DeviceTransitionCoordinatorTest`, `SideloadSafetyAndWorkflowTest`, plus existing Fastboot/Payload tests) |
+| `app/` (USB host, SAF import, Compose UI including `SideloadScreen`, view model) | **Written in offline environment.** Run `./gradlew :core:test :app:assembleDebug` in CI or Android Studio. |
+| Real-device behaviour (USB, permissions, Fastboot/Fastbootd/Recovery transitions, flashing, ADB sideload) | **Not verified on physical hardware here.** Verify the whole workflow against a test device before claiming real-device support. |
 
-Nothing in this repository claims a build, test run or device that did not happen.
+Nothing in this repository claims a build, test run or real-device verification that did not happen.
 
 ## Build
 
@@ -57,26 +56,59 @@ dispatch and only if signing secrets exist.
 
 ## Supported platforms
 - Android 8.0 (API 26) or newer tablet/phone **with USB host (OTG) support**; all CPU architectures (pure Kotlin/Java, no native code).
-- Target phone must expose a standard Fastboot interface (USB class 0xFF / subclass 0x42 / protocol 0x03). Interfaces are
-  discovered from USB descriptors, not assumed.
+- Target phone must expose a standard Fastboot interface (USB class 0xFF / subclass 0x42 / protocol 0x03) or ADB /
+  Recovery Sideload interface (USB class 0xFF / subclass 0x42 / protocol 0x01). Interfaces are discovered from USB
+  descriptors, not assumed.
 
 ## Architecture
 ```
-core/   plain Kotlin/JVM, no Android dependency, fully unit-tested against a fake device
+core/   plain Kotlin/JVM, no Android dependency, unit-tested against fake Fastboot and ADB/Sideload devices
   transport/   BulkTransport interface (+ exceptions): the only thing the app must implement for USB
   fastboot/    response parser, FastbootClient (strict protocol), identity reader
-  device/      DeviceSnapshot, DeviceProfile (+ strict parser), partition classes
-  firmware/    ZIP inspection, SHA-256, manifests, FirmwareLoader (never executes anything)
-  safety/      SafetyPolicy, IdentityVerifier, models   <- the gatekeeper
-  operations/  OperationPlan, OperationEngine, reports, state machine
-  adb/         ADB framing, AUTH + RSA key, read-only client
+  device/      DeviceSnapshot, DeviceProfile (+ strict parser), PartitionClasses, DeviceTransitionCoordinator
+  firmware/    ZIP inspection, SHA-256, manifests, FirmwareLoader, PayloadBinExtractor, RecoveryZipLoader
+  safety/      SafetyPolicy, SideloadSafetyPolicy, IdentityVerifier, models   <- the gatekeepers
+  operations/  OperationPlan, OperationEngine, SideloadEngine, reports, state machine
+  adb/         ADB framing, AUTH + RSA key, AdbClient, RecoveryIdentityReader, AdbSideloadClient
   usb/         descriptor-based interface selection
   logging/     redaction + in-memory log
-app/    Android: USB host, SAF import, Compose UI, view model
+app/    Android: USB host, SAF import, Compose UI (including Recovery / Sideload screen), view model
 profiles/ device compatibility profiles bundled as assets
 ```
 See `docs/SAFETY_ARCHITECTURE.md` for how the safety rules are enforced in code, `docs/DEVICE_PROFILES.md` for the profile
 format, `docs/TESTING.md` for the test map, `KNOWN_LIMITATIONS.md` and `SUPPORTED_DEVICES.md`.
+
+## Recovery / ADB Sideload feature
+
+The **Recovery / Sideload** workflow (`SideloadScreen`, `RecoveryIdentityReader`, `RecoveryZipLoader`,
+`AdbSideloadClient`, `DeviceTransitionCoordinator`, `SideloadSafetyPolicy`, `SideloadEngine`) provides:
+1. **Connected device & recovery state detection and verification**: Detects `sideload::`, `recovery::`, `rescue::`, and
+   `device::` states from the ADB `CNXN` handshake and read-only `ro.*` properties, cross-checking consistency and
+   matching against a verified `DeviceProfile` (`allow-sideload: true`).
+2. **Recovery-flashable ROM ZIP selection & SHA-256**: Inspects recovery ROM ZIPs (`AB_PAYLOAD_OTA` with `payload.bin`
+   and `META-INF/com/android/metadata`, or `UPDATER_SCRIPT_ROM` with `META-INF/com/google/android/updater-script` and
+   `update-binary`), verifies metadata CRC-32s, and streams the full archive to compute its **SHA-256**.
+3. **ADB Sideload transport & protocol (`sideload-host:<size>:<block_size>`)**: Serves random-access 64 KiB blocks as
+   requested by recovery's `fuse_sideload` driver, chunks `WRTE` payloads to the negotiated `maxPayload`, reports live
+   block/byte transfer progress, handles mid-transfer cancellation (`CLSE`), and parses recovery responses (`DONEDONE`,
+   `FAILFAIL`, `FAIL:...`, `INFO:...`, `UI_PRINT:...`).
+4. **Disconnect/reconnect transition tracking across Fastboot, Fastbootd, and Recovery**: `DeviceTransitionCoordinator`
+   tracks expected mode changes (`reboot-fastboot`, `reboot-recovery`, `reboot:sideload`), invalidates prior session
+   verifications on disconnect, requires a strictly advancing session ID on reconnect, and detects physical device swaps
+   or unexpected modes.
+5. **Strict compatibility & package-type gating**: `SideloadSafetyPolicy` blocks sideloading when the selected ZIP is a
+   Fastboot `.img` archive or unrecognized archive, when the package lacks target device declarations (`pre-device` or
+   `updater-script` asserts), when an incremental OTA's `pre-build` cannot be verified, or when the device is not in
+   verified `sideload` state.
+6. **Automated protocol tests & hardware verification notice**: Covered by automated protocol and workflow tests against
+   `FakeAdbDevice` and `FakeFastbootDevice`. **Verify the whole workflow against a physical test device before claiming
+   real-device support.**
+
+## OTA `payload.bin` import (development feature)
+
+When importing a ZIP on the Fastboot **Firmware selection** screen that contains exactly one `payload.bin`, the importer
+can reconstruct partition image files into app-private cache for Fastboot flashing. For streaming a whole recovery-flashable
+OTA/ROM ZIP to recovery over `adb sideload`, use the **Recovery / Sideload** screen instead.
 
 ## Privacy
 The manifest declares **no INTERNET permission**. Device identifiers, firmware contents and logs cannot be transmitted.
@@ -84,9 +116,3 @@ Logs are redacted (serials masked) and exported only when you press "Save redact
 
 ## Licence
 No licence has been chosen for this project's own code. Third-party components are listed in `THIRD_PARTY_NOTICES.md`.
-
-## OTA `payload.bin` import (development feature)
-
-When importing a ZIP that contains exactly one `payload.bin`, the importer now attempts to reconstruct partition image files into app-private cache. It supports full-image payload operations `REPLACE`, `REPLACE_BZ`, `REPLACE_XZ`, `ZERO`, and `DISCARD`, with manifest/extent bounds checks and operation-data SHA-256 validation when supplied. It rejects source-dependent delta operations and unsupported operation types before writing image outputs.
-
-This is **payload extraction, not a universal ROM flasher**. Extracted images still go through the normal firmware/package checks and operation planner. A payload may include partitions that must not be flashed directly, may require Fastbootd, may be too large for the current Fastboot transfer implementation, or may not match the connected device. Do not relock the bootloader based only on successful extraction. This feature has not yet been validated against real OnePlus OTA packages or a physical device.

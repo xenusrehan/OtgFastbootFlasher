@@ -42,7 +42,7 @@ fun ConsoleScreen(vm: AppViewModel) {
         }
 
         vm.lastReport?.let { r ->
-            SectionCard("Last result") {
+            SectionCard("Last Fastboot result") {
                 when (r.overall) {
                     OverallStatus.SUCCEEDED -> StatusPill("SUCCEEDED - every step acknowledged and checked", Tone.OK)
                     OverallStatus.BLOCKED -> StatusPill("BLOCKED by the safety policy - nothing was sent", Tone.WARN)
@@ -56,6 +56,26 @@ fun ConsoleScreen(vm: AppViewModel) {
                 }
             }
         }
+
+        vm.lastSideloadReport?.let { sr ->
+            SectionCard("Last Recovery / ADB Sideload result") {
+                when (sr.status) {
+                    OverallStatus.SUCCEEDED -> StatusPill("SUCCEEDED - recovery reported DONEDONE", Tone.OK)
+                    OverallStatus.BLOCKED -> StatusPill("BLOCKED by sideload safety policy - nothing was sent", Tone.WARN)
+                    OverallStatus.CANCELLED -> StatusPill("CANCELLED", Tone.WARN)
+                    OverallStatus.UNCONFIRMED -> StatusPill("UNCONFIRMED - check the recovery screen", Tone.BAD)
+                    OverallStatus.FAILED -> StatusPill("FAILED", Tone.BAD)
+                }
+                Text(sr.message)
+                KeyValue("Bytes transferred", "${formatBytes(sr.bytesSent)} (${sr.blocksSent} block(s))")
+                sr.violations.forEach { Text("   - ${it.message}", style = MaterialTheme.typography.bodySmall) }
+                if (sr.recoveryMessages.isNotEmpty()) {
+                    Text("Recovery responses:", style = MaterialTheme.typography.bodySmall)
+                    sr.recoveryMessages.forEach { Mono("  $it") }
+                }
+            }
+        }
+
         if (vm.needReconnect) Notice("Unplug and reconnect the phone, then verify its identity again before doing anything else.", Tone.BAD)
 
         SectionCard("Log") {

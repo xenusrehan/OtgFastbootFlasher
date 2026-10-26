@@ -12,6 +12,7 @@ import com.example.otgfastbootflasher.core.firmware.FirmwarePackage
 import com.example.otgfastbootflasher.core.firmware.ImageSource
 import com.example.otgfastbootflasher.core.firmware.PackageKind
 import com.example.otgfastbootflasher.core.firmware.Sha256
+import com.example.otgfastbootflasher.core.operations.EngineConfig
 import com.example.otgfastbootflasher.core.operations.OperationEngine
 import com.example.otgfastbootflasher.core.operations.OperationPlan
 import com.example.otgfastbootflasher.core.operations.OperationStep
@@ -22,7 +23,6 @@ import com.example.otgfastbootflasher.core.safety.SafetyConfig
 import com.example.otgfastbootflasher.core.safety.SafetyContext
 import com.example.otgfastbootflasher.core.safety.SafetyPolicy
 import com.example.otgfastbootflasher.core.safety.VerifiedIdentity
-import com.example.otgfastbootflasher.core.operations.EngineConfig
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 
@@ -44,6 +44,8 @@ object Fixtures {
         allowSlot: Boolean = false,
         variants: String = "",
         chunked: Boolean = false,
+        allowSideload: Boolean = false,
+        sideloadDevices: String = "",
     ): DeviceProfile = DeviceProfileParser.parse(
         """
         profile-format: 1
@@ -60,6 +62,8 @@ object Fixtures {
         allow-unlock: $allowUnlock
         allow-slot-change: $allowSlot
         allow-chunked-download: $chunked
+        allow-sideload: $allowSideload
+        sideload-devices: $sideloadDevices
         """.trimIndent(),
     )
 
@@ -97,7 +101,7 @@ object Fixtures {
     fun ctx(
         plan: OperationPlan, profile: DeviceProfile?, verified: VerifiedIdentity?, pkg: FirmwarePackage?,
         approvals: Approvals, checksum: ChecksumState = ChecksumState.MATCHED,
-    ) = SafetyContext(plan, profile, verified, pkg, checksum, approvals)
+    ) = SafetyContext(plan, profile, verified, pkg, checksum = checksum, approvals = approvals)
 
     class Rig(val device: FakeFastbootDevice, val engine: OperationEngine, val client: FastbootClient, val reader: FastbootIdentityReader)
 

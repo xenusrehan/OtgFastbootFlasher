@@ -3,7 +3,6 @@ package com.example.otgfastbootflasher.core.firmware
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import org.tukaani.xz.XZInputStream
 import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream

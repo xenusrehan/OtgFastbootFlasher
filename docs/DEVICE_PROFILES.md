@@ -1,7 +1,10 @@
 # Device compatibility profiles
 
-A profile tells the app which phone it is allowed to treat as "this device" and which partitions it may touch.
-Profiles are plain text files named `*.profile`, bundled from `profiles/` or imported in Settings.
+The app **automatically selects** the profile that matches the connected phone (exact Fastboot `product`, or the exact
+Recovery `ro.product.device` for sideload), so a supported phone needs no import. The **OnePlus Nord 4 (CPH2661)**
+(`fastboot-product: pineapple`) ships as a bundled, verified profile in `profiles/`. A phone that matches no profile gets
+**no** profile: it is never verified and nothing destructive is allowed. Custom profiles (`*.profile`) can be bundled in
+`profiles/` or imported in Settings.
 
 ## Format (strict: unknown keys, duplicate keys, bad values → the whole file is rejected)
 ```
@@ -19,28 +22,18 @@ critical-partitions-permitted:          # boot-chain/calibration/user-data parti
 allow-unlock: false                     # default false
 allow-slot-change: false                # default false
 allow-chunked-download: false           # default false; true lets an image bigger than max-download-size be sent in sparse pieces
+allow-sideload: false                   # default false; true allows Recovery / ADB Sideload of a verified ROM ZIP
+sideload-devices: codename1             # optional; recovery device identifiers accepted for sideload (defaults to fastboot-product)
 notes: free text
 ```
 `#` starts a comment line.
 
-## Rules the app enforces
-- **Exact matching.** Products are compared as written: no case folding, no aliases, no mapping from marketing names,
-  USB IDs, serial numbers or chipsets. A product seen on one unit is never added as an alias of another codename.
-- **`unverified` profiles never enable destructive actions**, whatever else they say.
-- Critical partitions (bootloader chain, modem/calibration, `persist`, `userdata`, `metadata`, …; slot suffix ignored)
-  additionally need `critical-partitions-permitted`.
-- Unknown partitions are refused. `all` and `*` are never accepted.
-
-## How a profile becomes `verified` (procedure)
-1. Obtain the phone's identity from **manufacturer documentation or a trustworthy independent source** for that exact
-   model/region variant, not from a forum post or from this app's own output alone.
-2. On a **spare, non-daily** unit in Fastboot mode, read `getvar product`, `variant`, and `version-bootloader` with the
-   app's read-only Device screen and compare them with the documentation.
-3. If they disagree, **stop**: the profile stays `unverified`. Do not "fix" it by adding the observed value as an alias.
-4. Only when documentation and observation agree, set `verification: verified`, write what you used in `evidence:`, and
-   keep allowlists as small as the procedure needs.
-5. Review it with someone else. The app cannot check that the evidence is true.
-
-## Included profiles
-- `oneplus-nord-4-cph2661.profile`: **unverified.** Matches the Fastboot product `pineapple`, which is what a unit reports
-  (`avalon` is the community name). It allows nothing destructive; import your own reviewed profile to flash.
+## Included profiles & automatic selection
+- `oneplus-nord-4-cph2661.profile`: **verified** on the owner's statement (not independently documented). Matches the
+  Fastboot product `pineapple` (the owner states `avalon` and `audi` are community names for regional variants).
+  Allows flashing the boot-image-class and dynamic partitions in its allowlist (chunked sparse downloads), erasing `cache`,
+  and Recovery ADB Sideload for a recovery reporting `pineapple`, `avalon`, `audi` or this unit's OTA code `OP5E93L1`.
+  It never allows unlock, slot change or critical partitions. `OP5D5BL1` (another variant's OTA code) is deliberately not
+  accepted.
+- **Selection, not invention:** `ProfileMatcher` only chooses among loaded profiles by exact match. It keeps your
+  current selection if it still matches. If nothing matches, no profile is selected and the identity check reports it.

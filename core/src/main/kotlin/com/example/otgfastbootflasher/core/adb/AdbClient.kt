@@ -6,9 +6,27 @@ import com.example.otgfastbootflasher.core.transport.TransportDisconnectedExcept
 import com.example.otgfastbootflasher.core.transport.TransportException
 import com.example.otgfastbootflasher.core.transport.TransportTimeoutException
 
+/** The connection state announced by the device's `CNXN` banner prefix (`<state>::<props>`). */
+enum class AdbConnectionState {
+    /** Standard Android OS (`device::`). */
+    DEVICE,
+    /** Recovery mode ADB (`recovery::`). */
+    RECOVERY,
+    /** Recovery ADB sideload mode (`sideload::`). */
+    SIDELOAD,
+    /** Rescue party / minadbd rescue mode (`rescue::`). */
+    RESCUE,
+    /** Unrecognised or missing state prefix. */
+    UNKNOWN,
+}
+
 sealed class AdbConnectResult {
     /** Authorised and connected. [properties] come from the device's own CNXN banner. */
-    data class Connected(val banner: String, val properties: Map<String, String>) : AdbConnectResult()
+    data class Connected(val banner: String, val properties: Map<String, String>) : AdbConnectResult() {
+        val state: AdbConnectionState get() = AdbClient.parseState(banner)
+        val isRecoveryOrSideload: Boolean
+            get() = state == AdbConnectionState.RECOVERY || state == AdbConnectionState.SIDELOAD || state == AdbConnectionState.RESCUE
+    }
 
     /** The device has not authorised this host key. The user must tap "Allow" on the phone; the app never does it for them. */
     data class Unauthorized(val reason: String) : AdbConnectResult()
@@ -26,7 +44,8 @@ sealed class AdbRebootResult {
 
 /**
  * Minimal ADB host over USB: connect with the standard AUTH handshake, run read-only property queries and request reboots.
- * It does not push files, install packages or open arbitrary shells.
+ * It does not push arbitrary files, install APKs or open interactive shells. Recovery sideload transfers are handled by
+ * [AdbSideloadClient] under [com.example.otgfastbootflasher.core.operations.SideloadEngine].
  */
 class AdbClient(
     transport: BulkTransport,
@@ -40,8 +59,24 @@ class AdbClient(
         val maxOutputBytes: Int = 1 shl 20,
     )
 
-    private val conn = AdbConnection(transport)
+    internal val conn = AdbConnection(transport)
     private var nextLocalId = 1
+
+    val isConnected: Boolean get() = conn.isConnected
+
+    var negotiatedMaxPayload: Int = AdbProtocol.MAX_PAYLOAD
+        private set
+
+    var lastBanner: String? = null
+        private set
+
+    var lastBannerProperties: Map<String, String> = emptyMap()
+        private set
+
+    var connectionState: AdbConnectionState = AdbConnectionState.UNKNOWN
+        private set
+
+    internal fun allocateLocalId(): Int = nextLocalId++
 
     fun connect(): AdbConnectResult {
         try {
@@ -59,7 +94,14 @@ class AdbClient(
                 when (m.command) {
                     AdbProtocol.A_CNXN -> {
                         val banner = String(m.payload, Charsets.UTF_8).trimEnd('\u0000')
-                        return AdbConnectResult.Connected(banner, parseBanner(banner))
+                        val parsedProps = parseBanner(banner)
+                        if (m.arg1 in 4096..AdbProtocol.MAX_PAYLOAD) {
+                            negotiatedMaxPayload = m.arg1
+                        }
+                        lastBanner = banner
+                        lastBannerProperties = parsedProps
+                        connectionState = parseState(banner)
+                        return AdbConnectResult.Connected(banner, parsedProps)
                     }
                     AdbProtocol.A_AUTH -> {
                         if (m.arg0 != AdbProtocol.AUTH_TOKEN) return AdbConnectResult.Failed("Unexpected AUTH type ${m.arg0}")
@@ -102,6 +144,8 @@ class AdbClient(
             RebootTarget.NORMAL -> "reboot:"
             RebootTarget.BOOTLOADER -> "reboot:bootloader"
             RebootTarget.FASTBOOTD -> "reboot:fastboot"
+            RebootTarget.RECOVERY -> "reboot:recovery"
+            RebootTarget.SIDELOAD -> "reboot:sideload"
         }
         return try {
             runService(service)
@@ -153,6 +197,16 @@ class AdbClient(
             "ro.product.model", "ro.product.device", "ro.product.name", "ro.product.board",
             "ro.board.platform", "ro.hardware", "ro.boot.hardware.sku", "ro.build.version.release",
         )
+
+        /** Parses the connection state prefix before `::` in an ADB `CNXN` banner. */
+        fun parseState(banner: String): AdbConnectionState =
+            when (banner.substringBefore("::", "").trim().lowercase()) {
+                "device" -> AdbConnectionState.DEVICE
+                "recovery" -> AdbConnectionState.RECOVERY
+                "sideload" -> AdbConnectionState.SIDELOAD
+                "rescue" -> AdbConnectionState.RESCUE
+                else -> AdbConnectionState.UNKNOWN
+            }
 
         /** `device::ro.product.name=x;ro.product.model=y;features=...` */
         fun parseBanner(banner: String): Map<String, String> {

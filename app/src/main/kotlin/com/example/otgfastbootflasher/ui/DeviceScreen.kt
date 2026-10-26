@@ -18,8 +18,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.example.otgfastbootflasher.AppViewModel
 import com.example.otgfastbootflasher.LinkKind
-import com.example.otgfastbootflasher.core.safety.IdentityVerdict
 import com.example.otgfastbootflasher.core.operations.RebootTarget
+import com.example.otgfastbootflasher.core.safety.IdentityVerdict
 
 @Composable
 fun DeviceScreen(vm: AppViewModel) {
@@ -110,16 +110,23 @@ fun DeviceScreen(vm: AppViewModel) {
 
 @Composable
 private fun AdbSection(vm: AppViewModel) {
-    SectionCard("ADB connection") {
+    SectionCard("ADB / Recovery connection") {
+        KeyValue("Mode", vm.currentMode)
         vm.adbState?.let { Text(it) }
         if (vm.adbProps.isEmpty()) Text("No properties available.")
         vm.adbProps.entries.sortedBy { it.key }.forEach { KeyValue(it.key, it.value) }
-        Text("ADB properties are information only. They are never treated as proof of identity for flashing.", style = MaterialTheme.typography.bodySmall)
+        Text(
+            "In Android OS mode, ADB properties are information only. For Recovery / ADB Sideload verification and ROM installation, open the 'Recovery / Sideload' screen.",
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
     SectionCard("Reboot (non-destructive)") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { vm.adbReboot(RebootTarget.NORMAL) }) { Text("Reboot") }
             OutlinedButton(onClick = { vm.adbReboot(RebootTarget.BOOTLOADER) }) { Text("Reboot to bootloader") }
+            OutlinedButton(onClick = { vm.adbReboot(RebootTarget.FASTBOOTD) }) { Text("Reboot to FastbootD") }
+            OutlinedButton(onClick = { vm.adbReboot(RebootTarget.RECOVERY) }) { Text("Reboot to Recovery") }
+            OutlinedButton(onClick = { vm.adbReboot(RebootTarget.SIDELOAD) }) { Text("Reboot to Sideload") }
         }
     }
 }

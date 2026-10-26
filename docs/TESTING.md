@@ -1,26 +1,27 @@
 # Tests
 
-Run: `./gradlew :core:test`, or offline `scripts/run-core-tests.sh`. At the time of writing: **223 tests, all passing**
-(compiled with warnings as errors).
+Run: `./gradlew :core:test`, or offline `scripts/run-core-tests.sh`.
 
 | Area | Test classes |
 |---|---|
 | Fastboot response parsing, timeouts, disconnects, malformed replies | `FastbootResponseParserTest`, `FastbootClientTest`, `FastbootIdentityReaderTest` |
 | Device identity matching, profile format | `DeviceProfileParserTest`, `SafetyPolicyTest` |
-| Firmware ZIP validation, corruption, traversal, duplicates, SHA-256, manifests | `ZipInspectorTest`, `FirmwareLoaderTest`, `FirmwareManifestTest`, `HashingTest` |
-| Partition allowlists, critical partitions, erase/unlock/slot rules | `SafetyPolicyTest`, `OperationEngineSafetyTest` |
-| Operation state transitions, success/failure reporting | `OperationEngineSafetyTest` |
+| Disconnect/reconnect transitions across Fastboot, Fastbootd, and Recovery | `DeviceTransitionCoordinatorTest`, `SideloadSafetyAndWorkflowTest` |
+| Firmware ZIP validation, corruption, traversal, duplicates, SHA-256, manifests | `ZipInspectorTest`, `FirmwareLoaderTest`, `FirmwareManifestTest`, `HashingTest`, `PayloadBinExtractorTest` |
+| Recovery-flashable ROM ZIP inspection, metadata/updater-script parsing, SHA-256 | `RecoveryZipInspectorTest`, `SideloadSafetyAndWorkflowTest` |
+| Partition allowlists, critical partitions, erase/unlock/slot rules | `SafetyPolicyTest`, `OperationEngineSafetyTest`, `SparseFlashTest` |
+| Operation state transitions, success/failure reporting | `OperationEngineSafetyTest`, `SideloadSafetyAndWorkflowTest` |
 | ADB framing, auth, key format, read-only queries | `AdbTest` |
+| ADB sideload transport & `sideload-host` protocol, progress, cancel, errors | `AdbSideloadProtocolTest`, `SideloadSafetyAndWorkflowTest` |
 | USB interface selection from descriptors | `UsbInterfaceSelectorTest` |
 | Logging and redaction | `RedactorTest` |
 
-## Mandatory safety tests (all in `OperationEngineSafetyTest` / `SafetyPolicyTest`)
-unknown device · mismatched product · unverified Nord 4 profile blocks flash/erase/unlock even with a forged identity (device receives zero
+## Mandatory safety tests (in `OperationEngineSafetyTest` / `SafetyPolicyTest` / `SideloadSafetyAndWorkflowTest`)
+unknown device · mismatched product · unverified Nord 4 profile blocks flash/erase/unlock/sideload even with a forged identity (device receives zero
 destructive commands) · no product name hard-coded in core sources · unknown partition erase · unlock without confirmation · corrupted/truncated archive · checksum
 mismatch · disconnect stops the sequence · failed operation never recorded as success · UI cannot bypass the safety
-module (reflection + source-scan checks) · reboot/mode change/reconnect forces re-verification · invalid plans never run.
+module (reflection + source-scan checks for both `FastbootClient` and `AdbSideloadClient`) · reboot/mode change/reconnect forces re-verification · invalid plans never run · wrong package type, insufficient compatibility evidence, or non-sideload recovery state blocks ADB sideload.
 
 ## Not covered (needs hardware, not run)
-USB permission flow, real device discovery, real read-only Fastboot queries, real reboots, real cable-pull recovery, and
-everything in `app/` (Compose UI, view model). The fake device exercises the same protocol logic, but **no real phone was
-used**. Test destructive operations only on a spare phone.
+USB permission flow, real device discovery, real read-only Fastboot/Recovery queries, real reboots, real cable-pull recovery, real recovery `fuse_sideload` timing, and
+everything in `app/` (Compose UI, view model). The fake Fastboot and Recovery/ADB Sideload devices exercise the wire protocol logic, but **verify the whole workflow against a physical test device before claiming real-device support**.

@@ -11,11 +11,18 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.otgfastbootflasher.core.adb.AdbClient
 import com.example.otgfastbootflasher.core.adb.AdbConnectResult
+import com.example.otgfastbootflasher.core.adb.AdbConnectionState
 import com.example.otgfastbootflasher.core.adb.AdbRebootResult
+import com.example.otgfastbootflasher.core.adb.AdbSideloadClient
+import com.example.otgfastbootflasher.core.adb.RecoveryIdentityReader
+import com.example.otgfastbootflasher.core.adb.RecoverySnapshot
 import com.example.otgfastbootflasher.core.device.DeviceMode
 import com.example.otgfastbootflasher.core.device.DeviceProfile
 import com.example.otgfastbootflasher.core.device.DeviceSnapshot
+import com.example.otgfastbootflasher.core.device.DeviceTransitionCoordinator
 import com.example.otgfastbootflasher.core.device.ProfileFormatException
+import com.example.otgfastbootflasher.core.device.ProfileMatcher
+import com.example.otgfastbootflasher.core.device.TransitionStatus
 import com.example.otgfastbootflasher.core.fastboot.CancelSignal
 import com.example.otgfastbootflasher.core.fastboot.FastbootClient
 import com.example.otgfastbootflasher.core.fastboot.FastbootIdentityReader
@@ -23,6 +30,7 @@ import com.example.otgfastbootflasher.core.firmware.BoundedIo
 import com.example.otgfastbootflasher.core.firmware.ChecksumReference
 import com.example.otgfastbootflasher.core.firmware.ChecksumState
 import com.example.otgfastbootflasher.core.firmware.FirmwarePackage
+import com.example.otgfastbootflasher.core.firmware.RecoveryPackage
 import com.example.otgfastbootflasher.core.logging.OperationLog
 import com.example.otgfastbootflasher.core.logging.Redactor
 import com.example.otgfastbootflasher.core.operations.ConnectionSession
@@ -32,15 +40,26 @@ import com.example.otgfastbootflasher.core.operations.OperationPlan
 import com.example.otgfastbootflasher.core.operations.OperationReport
 import com.example.otgfastbootflasher.core.operations.OperationStep
 import com.example.otgfastbootflasher.core.operations.RebootTarget
+import com.example.otgfastbootflasher.core.operations.SideloadEngine
+import com.example.otgfastbootflasher.core.operations.SideloadListener
+import com.example.otgfastbootflasher.core.operations.SideloadReport
 import com.example.otgfastbootflasher.core.safety.Approvals
 import com.example.otgfastbootflasher.core.safety.IdentityVerdict
 import com.example.otgfastbootflasher.core.safety.IdentityVerifier
 import com.example.otgfastbootflasher.core.safety.LiveState
+import com.example.otgfastbootflasher.core.safety.RecoveryIdentityVerdict
 import com.example.otgfastbootflasher.core.safety.SafetyConfig
 import com.example.otgfastbootflasher.core.safety.SafetyContext
 import com.example.otgfastbootflasher.core.safety.SafetyDecision
 import com.example.otgfastbootflasher.core.safety.SafetyPolicy
+import com.example.otgfastbootflasher.core.safety.SideloadApprovals
+import com.example.otgfastbootflasher.core.safety.SideloadLiveState
+import com.example.otgfastbootflasher.core.safety.SideloadPlan
+import com.example.otgfastbootflasher.core.safety.SideloadSafetyConfig
+import com.example.otgfastbootflasher.core.safety.SideloadSafetyContext
+import com.example.otgfastbootflasher.core.safety.SideloadSafetyPolicy
 import com.example.otgfastbootflasher.core.safety.VerifiedIdentity
+import com.example.otgfastbootflasher.core.safety.VerifiedRecoveryIdentity
 import com.example.otgfastbootflasher.core.usb.InterfaceKind
 import com.example.otgfastbootflasher.data.AdbKeyStore
 import com.example.otgfastbootflasher.data.HistoryEntry
@@ -84,11 +103,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private val historyStore = HistoryStore(app)
     private val adbKeys = AdbKeyStore(app)
     private val prefs = app.getSharedPreferences("settings", 0)
+    private val transitionCoordinator = DeviceTransitionCoordinator()
 
     /** ALL USB traffic runs on this one thread, so commands can never interleave. */
     private val io: CoroutineDispatcher = Executors.newSingleThreadExecutor { r -> Thread(r, "usb-io") }.asCoroutineDispatcher()
 
-    val log = OperationLog(redactor = { Redactor(listOfNotNull(snapshot?.serial)) })
+    val log = OperationLog(redactor = { Redactor(listOfNotNull(snapshot?.serial, recoverySnapshot?.serial)) })
     val consoleLines = mutableStateListOf<String>()
 
     // ------------------------------------------------------------------ connection state
@@ -100,14 +120,20 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var snapshot by mutableStateOf<DeviceSnapshot?>(null); private set
     var adbProps by mutableStateOf<Map<String, String>>(emptyMap()); private set
     var adbState by mutableStateOf<String?>(null); private set
+    var adbConnectionState by mutableStateOf(AdbConnectionState.UNKNOWN); private set
+    var recoverySnapshot by mutableStateOf<RecoverySnapshot?>(null); private set
+    var transitionStatus by mutableStateOf<TransitionStatus>(transitionCoordinator.status); private set
 
     private var opened: OpenResult.Opened? = null
     private var fastboot: FastbootClient? = null
     private var reader: FastbootIdentityReader? = null
     private var adb: AdbClient? = null
+    private var recoveryReader: RecoveryIdentityReader? = null
+    private var sideloadClient: AdbSideloadClient? = null
     private val sessionCounter = AtomicLong(0)
     @Volatile private var sessionId = 0L
     @Volatile private var verified: VerifiedIdentity? = null
+    @Volatile private var verifiedRecovery: VerifiedRecoveryIdentity? = null
 
     private val session = object : ConnectionSession {
         override val sessionId: Long get() = this@AppViewModel.sessionId
@@ -120,10 +146,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var importedProfileIds by mutableStateOf<Set<String>>(emptySet()); private set
     var selectedProfileId by mutableStateOf<String?>(null)
     var verdict by mutableStateOf<IdentityVerdict?>(null); private set
+    var recoveryVerdict by mutableStateOf<RecoveryIdentityVerdict?>(null); private set
 
     val selectedProfile: DeviceProfile? get() = profiles.firstOrNull { it.id == selectedProfileId }
 
-    // ------------------------------------------------------------------ firmware
+    // ------------------------------------------------------------------ firmware (Fastboot)
     var firmware by mutableStateOf<FirmwarePackage?>(null); private set
     var firmwareBusy by mutableStateOf<String?>(null); private set
     var firmwareProgress by mutableStateOf<Pair<Long, Long>?>(null); private set
@@ -140,13 +167,41 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             return ref.compare(hash)
         }
 
+    // ------------------------------------------------------------------ recovery ROM ZIP (ADB Sideload)
+    var recoveryPackage by mutableStateOf<RecoveryPackage?>(null); private set
+    var recoveryBusy by mutableStateOf<String?>(null); private set
+    var recoveryProgress by mutableStateOf<Pair<Long, Long>?>(null); private set
+    var recoveryError by mutableStateOf<String?>(null); private set
+    var sideloadChecksumInput by mutableStateOf("")
+
+    val sideloadChecksumInputInvalid: Boolean
+        get() = sideloadChecksumInput.isNotBlank() && ChecksumReference.parse(sideloadChecksumInput) == null
+
+    val sideloadChecksumState: ChecksumState
+        get() {
+            val ref = ChecksumReference.parse(sideloadChecksumInput) ?: return ChecksumState.NOT_PROVIDED
+            val hash = recoveryPackage?.sha256 ?: return ChecksumState.NOT_PROVIDED
+            return ref.compare(hash)
+        }
+
+    var sideloadConfirmedTarget by mutableStateOf<String?>(null); private set
+    var sideloadManualPackageConfirm by mutableStateOf(false); private set
+    var sideloadPreflight by mutableStateOf<SafetyDecision?>(null); private set
+    var lastSideloadReport by mutableStateOf<SideloadReport?>(null); private set
+
     // ------------------------------------------------------------------ settings
     var requireChecksum by mutableStateOf(prefs.getBoolean("requireChecksum", true)); private set
+    var requireDeclaredSideloadDevice by mutableStateOf(prefs.getBoolean("requireDeclaredSideloadDevice", true)); private set
     var revealSerial by mutableStateOf(false)
 
     fun updateRequireChecksum(value: Boolean) {
         requireChecksum = value
         prefs.edit().putBoolean("requireChecksum", value).apply()
+    }
+
+    fun updateRequireDeclaredSideloadDevice(value: Boolean) {
+        requireDeclaredSideloadDevice = value
+        prefs.edit().putBoolean("requireDeclaredSideloadDevice", value).apply()
     }
 
     // ------------------------------------------------------------------ plan draft and confirmations
@@ -200,6 +255,19 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.Main.immediate) { block() }
     }
 
+    /**
+     * Picks the loaded profile that matches the connected phone, so nothing has to be selected or imported for a
+     * supported phone. Matching is exact (see [ProfileMatcher]) and only SELECTS: the identity verifier and the safety
+     * policy still decide what is allowed. When nothing matches, the current selection is returned unchanged and the
+     * verifier reports the mismatch; no profile is ever invented for an unknown phone.
+     */
+    private fun resolveAndSelectProfileFor(product: String?, recovery: Boolean = false): DeviceProfile? {
+        val matches = if (recovery) ProfileMatcher.forRecoveryDevice(profiles, product) else ProfileMatcher.forFastbootProduct(profiles, product)
+        val chosen = ProfileMatcher.choose(matches, selectedProfileId)
+        if (chosen != null && chosen.id != selectedProfileId) postUi { selectedProfileId = chosen.id }
+        return chosen ?: selectedProfile
+    }
+
     // ================================================================== USB
 
     fun refreshUsb() {
@@ -217,7 +285,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 errorMessage = "USB permission was denied. Unplug and reconnect the phone, then allow access."
                 return@launch
             }
-            if (candidate.kind == InterfaceKind.ADB) statusMessage = "Look at the phone: approve the USB debugging prompt if it appears."
+            if (candidate.kind == InterfaceKind.ADB) statusMessage = "Connecting over ADB / Recovery (approve on the phone if prompted)..."
             else statusMessage = "Opening the device..."
             val problem = try {
                 withContext(io) { openLink(candidate) }
@@ -245,7 +313,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Runs on the USB thread. Returns an error message, or null on success. */
     private fun openLink(c: UsbCandidate): String? {
-        closeLink("Switching connection")
+        closeLink("Switching connection", notifyTransitionDisconnect = false)
         val result = usb.open(c)
         if (result is OpenResult.Failed) return result.reason
         val ok = result as OpenResult.Opened
@@ -258,8 +326,13 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 val client = FastbootClient(ok.transport)
                 fastboot = client
                 reader = FastbootIdentityReader(client)
-                postUi { linkKind = LinkKind.FASTBOOT; linkLabel = c.label; verdict = null }
-                refreshSnapshotBlocking()
+                postUi {
+                    linkKind = LinkKind.FASTBOOT
+                    linkLabel = c.label
+                    verdict = null
+                    recoveryVerdict = null
+                }
+                refreshSnapshotBlocking(notifyTransition = true)
             }
             InterfaceKind.ADB -> {
                 val key = adbKeys.loadOrCreate()
@@ -267,16 +340,71 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 when (val r = client.connect()) {
                     is AdbConnectResult.Connected -> {
                         adb = client
+                        val recReader = RecoveryIdentityReader(client)
+                        recoveryReader = recReader
+                        sideloadClient = AdbSideloadClient(client)
                         val props = r.properties.toMutableMap()
-                        try { props.putAll(client.readDiagnosticProperties()) } catch (e: Exception) { log.add("ADB property query failed: ${e.message}") }
-                        postUi { linkKind = LinkKind.ADB; linkLabel = c.label; adbProps = props; adbState = "Connected and authorised"; snapshot = null; verdict = null }
+                        if (r.state == AdbConnectionState.DEVICE || r.state == AdbConnectionState.RECOVERY) {
+                            try {
+                                props.putAll(client.readDiagnosticProperties())
+                            } catch (e: Exception) {
+                                log.add("ADB property query failed: ${e.message}")
+                            }
+                        }
+                        val fallbackContinuity = transitionCoordinator.status.continuityEvidence
+                        val recSnap = try {
+                            recReader.read(
+                                sessionId = sid,
+                                transitionEvidence = fallbackContinuity,
+                                queryShellProperties = r.state == AdbConnectionState.RECOVERY || r.state == AdbConnectionState.DEVICE,
+                            )
+                        } catch (e: Exception) {
+                            log.add("Recovery state read failed: ${e.message}")
+                            null
+                        }
+                        var tStatus = if (recSnap != null) {
+                            transitionCoordinator.onRecoveryConnected(sid, recSnap)
+                        } else {
+                            transitionCoordinator.status
+                        }
+                        var autoVerdict: RecoveryIdentityVerdict? = null
+                        if (recSnap != null) {
+                            val autoProfile = resolveAndSelectProfileFor(recSnap.effectiveTargetDevice, recovery = true)
+                            val v = IdentityVerifier.verifyRecovery(recSnap, autoProfile)
+                            verifiedRecovery = (v as? RecoveryIdentityVerdict.Verified)?.identity
+                            autoVerdict = v
+                            if (v is RecoveryIdentityVerdict.Verified) {
+                                tStatus = transitionCoordinator.onVerified(sid, DeviceMode.SIDELOAD)
+                                log.add("Automatically identified and verified recovery device '${v.identity.targetDevice}' using profile '${autoProfile?.id}'")
+                            }
+                        }
+                        val stateLabel = when (r.state) {
+                            AdbConnectionState.SIDELOAD -> "Connected in Recovery ADB Sideload mode"
+                            AdbConnectionState.RECOVERY -> "Connected in Recovery ADB mode"
+                            AdbConnectionState.RESCUE -> "Connected in Rescue ADB mode"
+                            AdbConnectionState.DEVICE -> "Connected and authorised (Android OS)"
+                            AdbConnectionState.UNKNOWN -> "Connected (state unknown)"
+                        }
+                        log.add("ADB state: ${r.state.name.lowercase()}, target=${recSnap?.effectiveTargetDevice ?: "(none)"}")
+                        postUi {
+                            linkKind = LinkKind.ADB
+                            linkLabel = c.label
+                            adbProps = props
+                            adbState = stateLabel
+                            adbConnectionState = r.state
+                            recoverySnapshot = recSnap
+                            recoveryVerdict = autoVerdict
+                            transitionStatus = tStatus
+                            snapshot = null
+                            verdict = null
+                        }
                     }
                     is AdbConnectResult.Unauthorized -> {
-                        closeLink("ADB not authorised")
+                        closeLink("ADB not authorised", notifyTransitionDisconnect = false)
                         return r.reason
                     }
                     is AdbConnectResult.Failed -> {
-                        closeLink("ADB connection failed")
+                        closeLink("ADB connection failed", notifyTransitionDisconnect = false)
                         return r.reason
                     }
                 }
@@ -286,43 +414,132 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     /** Runs on the USB thread. */
-    private fun closeLink(reason: String) {
+    private fun closeLink(reason: String, notifyTransitionDisconnect: Boolean = true) {
         val had = opened != null
+        val oldSession = sessionId
         try { opened?.transport?.close() } catch (_: Exception) { }
-        opened = null; fastboot = null; reader = null; adb = null
+        opened = null; fastboot = null; reader = null; adb = null; recoveryReader = null; sideloadClient = null
         verified = null
+        verifiedRecovery = null
+        val tStatus = if (had && notifyTransitionDisconnect) {
+            transitionCoordinator.onDisconnected(oldSession)
+        } else {
+            transitionCoordinator.status
+        }
         if (had) log.add(reason)
         postUi {
-            linkKind = LinkKind.NONE; linkLabel = ""; snapshot = null; verdict = null; adbProps = emptyMap(); adbState = null
+            linkKind = LinkKind.NONE
+            linkLabel = ""
+            snapshot = null
+            verdict = null
+            recoverySnapshot = null
+            recoveryVerdict = null
+            adbProps = emptyMap()
+            adbState = null
+            adbConnectionState = AdbConnectionState.UNKNOWN
+            transitionStatus = tStatus
             preflight = null
+            sideloadPreflight = null
             refreshUsb()
         }
     }
 
-    // ================================================================== read-only Fastboot / ADB
+    // ================================================================== read-only Fastboot / ADB / Recovery
 
     fun refreshInfo() {
-        viewModelScope.launch(io) { refreshSnapshotBlocking() }
+        viewModelScope.launch(io) { refreshSnapshotBlocking(notifyTransition = false) }
     }
 
-    private fun refreshSnapshotBlocking() {
+    fun refreshRecoveryInfo() {
+        viewModelScope.launch(io) {
+            val recReader = recoveryReader ?: return@launch
+            try {
+                val snap = recReader.read(
+                    sessionId = sessionId,
+                    transitionEvidence = transitionCoordinator.status.continuityEvidence,
+                    queryShellProperties = adbConnectionState == AdbConnectionState.RECOVERY || adbConnectionState == AdbConnectionState.DEVICE,
+                )
+                val autoProfile = resolveAndSelectProfileFor(snap.effectiveTargetDevice, recovery = true)
+                val v = IdentityVerifier.verifyRecovery(snap, autoProfile)
+                verifiedRecovery = (v as? RecoveryIdentityVerdict.Verified)?.identity
+                val tStatus = if (v is RecoveryIdentityVerdict.Verified) {
+                    transitionCoordinator.onVerified(sessionId, DeviceMode.SIDELOAD)
+                } else {
+                    transitionCoordinator.status
+                }
+                postUi {
+                    recoverySnapshot = snap
+                    recoveryVerdict = v
+                    transitionStatus = tStatus
+                }
+                log.add("Read recovery state: state=${snap.state.name.lowercase()}, target=${snap.effectiveTargetDevice ?: "(none)"}, verified=${v is RecoveryIdentityVerdict.Verified}")
+            } catch (e: Exception) {
+                log.add("Could not read recovery state: ${e.message}")
+                postUi { errorMessage = "Could not read recovery state: ${e.message}" }
+            }
+        }
+    }
+
+    private fun refreshSnapshotBlocking(notifyTransition: Boolean = false) {
         val r = reader ?: return
         try {
             val snap = r.read(sessionId, includeAllVars = true)
-            postUi { snapshot = snap }
-            log.add("Read device info: mode=${snap.mode}, product=${snap.product ?: "(none)"}, consistent=${snap.consistent}")
+            var tStatus = if (notifyTransition) {
+                transitionCoordinator.onFastbootConnected(sessionId, snap)
+            } else {
+                transitionCoordinator.status
+            }
+            val autoProfile = resolveAndSelectProfileFor(snap.product)
+            val v = IdentityVerifier.verify(snap, autoProfile)
+            verified = (v as? IdentityVerdict.Verified)?.identity
+            if (v is IdentityVerdict.Verified) {
+                tStatus = transitionCoordinator.onVerified(sessionId, snap.mode)
+            }
+            postUi {
+                snapshot = snap
+                verdict = v
+                transitionStatus = tStatus
+            }
+            log.add("Read device info: mode=${snap.mode}, product=${snap.product ?: "(none)"}, profile=${autoProfile?.id ?: "(none)"}, verified=${v is IdentityVerdict.Verified}")
         } catch (e: Exception) {
             log.add("Could not read device info: ${e.message}")
             postUi { errorMessage = "Could not read device info: ${e.message}" }
         }
     }
 
+    fun prepareRecoveryTransition() {
+        val snap = snapshot ?: return
+        val v = verified
+        val tStatus = transitionCoordinator.prepareForRecoveryTransition(snap, v)
+        transitionStatus = tStatus
+        log.add("Prepared transition from ${snap.mode} (session #${snap.sessionId}) to Recovery / ADB Sideload")
+    }
+
+    fun resetTransitionTracking() {
+        transitionCoordinator.reset()
+        transitionStatus = transitionCoordinator.status
+    }
+
     fun adbReboot(target: RebootTarget) {
         val client = adb ?: return
         viewModelScope.launch(io) {
+            val fromMode = when (adbConnectionState) {
+                AdbConnectionState.SIDELOAD -> DeviceMode.SIDELOAD
+                AdbConnectionState.RECOVERY, AdbConnectionState.RESCUE -> DeviceMode.RECOVERY
+                AdbConnectionState.DEVICE -> DeviceMode.ADB
+                AdbConnectionState.UNKNOWN -> DeviceMode.UNKNOWN
+            }
+            val tStatus = transitionCoordinator.beginTransition(
+                fromMode = fromMode,
+                target = target,
+                currentSessionId = sessionId,
+                verifiedIdentity = verified,
+                fallbackSerial = recoverySnapshot?.serial,
+            )
+            postUi { transitionStatus = tStatus }
             val text = try {
                 when (val r = client.reboot(target)) {
-                    AdbRebootResult.Accepted -> "The phone accepted the reboot request."
+                    AdbRebootResult.Accepted -> "The phone accepted the reboot (${target.name.lowercase()}) request."
                     AdbRebootResult.Unconfirmed -> "The phone disconnected before confirming; it probably rebooted."
                     is AdbRebootResult.Failed -> "Reboot failed: ${r.reason}"
                 }
@@ -334,17 +551,54 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun fastbootRebootTo(target: RebootTarget) {
+        if (running) return
+        val fb = fastboot ?: return
+        val snap = snapshot
+        viewModelScope.launch(io) {
+            val tStatus = transitionCoordinator.beginTransition(
+                fromMode = snap?.mode ?: DeviceMode.FASTBOOT_BOOTLOADER,
+                target = target,
+                currentSessionId = sessionId,
+                verifiedIdentity = verified,
+                fallbackSerial = snap?.serial,
+            )
+            postUi { transitionStatus = tStatus }
+            try {
+                val res = when (target) {
+                    RebootTarget.NORMAL -> fb.reboot()
+                    RebootTarget.BOOTLOADER -> fb.rebootBootloader()
+                    RebootTarget.FASTBOOTD -> fb.rebootFastbootd()
+                    RebootTarget.RECOVERY, RebootTarget.SIDELOAD -> fb.rebootRecovery()
+                }
+                log.add("Fastboot reboot (${target.name.lowercase()}): $res")
+            } catch (e: Exception) {
+                log.add("Fastboot reboot (${target.name.lowercase()}): ${e.message}")
+            }
+        }
+    }
+
     // ================================================================== identity verification
 
     fun verifyIdentity() {
-        val profile = selectedProfile
         viewModelScope.launch(io) {
             val r = reader ?: return@launch
             try {
                 val snap = r.read(sessionId, includeAllVars = true)
+                val profile = selectedProfile?.takeIf { snap.product in it.fastbootProducts }
+                    ?: resolveAndSelectProfileFor(snap.product)
                 val v = IdentityVerifier.verify(snap, profile)
                 verified = (v as? IdentityVerdict.Verified)?.identity
-                postUi { snapshot = snap; verdict = v }
+                val tStatus = if (v is IdentityVerdict.Verified) {
+                    transitionCoordinator.onVerified(sessionId, snap.mode)
+                } else {
+                    transitionCoordinator.status
+                }
+                postUi {
+                    snapshot = snap
+                    verdict = v
+                    transitionStatus = tStatus
+                }
                 log.add("Identity check against '${profile?.id ?: "(no profile)"}': ${if (v is IdentityVerdict.Verified) "VERIFIED" else "NOT verified"}")
             } catch (e: Exception) {
                 log.add("Identity check failed: ${e.message}")
@@ -353,7 +607,38 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ================================================================== firmware
+    fun verifyRecoveryIdentity() {
+        viewModelScope.launch(io) {
+            val recReader = recoveryReader ?: return@launch
+            try {
+                val snap = recReader.read(
+                    sessionId = sessionId,
+                    transitionEvidence = transitionCoordinator.status.continuityEvidence,
+                    queryShellProperties = adbConnectionState == AdbConnectionState.RECOVERY || adbConnectionState == AdbConnectionState.DEVICE,
+                )
+                val profile = selectedProfile?.takeIf { snap.effectiveTargetDevice in it.acceptedSideloadDevices }
+                    ?: resolveAndSelectProfileFor(snap.effectiveTargetDevice, recovery = true)
+                val v = IdentityVerifier.verifyRecovery(snap, profile)
+                verifiedRecovery = (v as? RecoveryIdentityVerdict.Verified)?.identity
+                val tStatus = if (v is RecoveryIdentityVerdict.Verified) {
+                    transitionCoordinator.onVerified(sessionId, DeviceMode.SIDELOAD)
+                } else {
+                    transitionCoordinator.status
+                }
+                postUi {
+                    recoverySnapshot = snap
+                    recoveryVerdict = v
+                    transitionStatus = tStatus
+                }
+                log.add("Recovery identity check against '${profile?.id ?: "(no profile)"}': ${if (v is RecoveryIdentityVerdict.Verified) "VERIFIED (${v.identity.targetDevice})" else "NOT verified"}")
+            } catch (e: Exception) {
+                log.add("Recovery identity check failed: ${e.message}")
+                postUi { errorMessage = "Recovery identity check failed: ${e.message}" }
+            }
+        }
+    }
+
+    // ================================================================== firmware (Fastboot)
 
     fun importImage(uri: Uri) = importFirmware { cb -> importer.loadImage(uri, cb) }
     fun importZip(uri: Uri) = importFirmware { cb -> importer.loadZip(uri, cb) }
@@ -401,10 +686,218 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         importer.clearTemporaryFiles()
     }
 
+    // ================================================================== recovery ROM ZIP (Sideload)
+
+    fun importRecoveryZip(uri: Uri) {
+        if (running) { errorMessage = "An operation is running."; return }
+        viewModelScope.launch {
+            recoveryError = null
+            recoveryBusy = "Inspecting ROM ZIP..."
+            recoveryProgress = null
+            recoveryPackage = null
+            clearSideloadConfirmations()
+            try {
+                val pkg = withContext(Dispatchers.IO) {
+                    importer.loadRecoveryZip(uri) { what, done, total ->
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastProgressMs >= 100 || done == total) {
+                            lastProgressMs = now
+                            postUi { recoveryBusy = what; recoveryProgress = done to total }
+                        }
+                    }
+                }
+                recoveryPackage = pkg
+                log.add(
+                    "Loaded recovery ROM ZIP '${pkg.label}': format=${pkg.format}, sha256=${pkg.sha256?.take(12) ?: "none"}, " +
+                        "declaredDevices=${pkg.compatibility.declaredDevices.joinToString(",")}, blockingProblems=${pkg.problems.count { it.blocking }}",
+                )
+            } catch (e: ImportException) {
+                recoveryError = e.message
+            } catch (e: Exception) {
+                recoveryError = "Could not read the ROM ZIP: ${e.message}"
+            } finally {
+                recoveryBusy = null
+                recoveryProgress = null
+            }
+        }
+    }
+
+    fun clearRecoveryFirmware() {
+        recoveryPackage = null
+        clearSideloadConfirmations()
+        importer.clearRecoveryFiles()
+    }
+
+    private fun clearSideloadConfirmations() {
+        sideloadConfirmedTarget = null
+        sideloadManualPackageConfirm = false
+        sideloadPreflight = null
+    }
+
+    fun currentSideloadPlan(): SideloadPlan? {
+        val pkg = recoveryPackage ?: return null
+        return SideloadPlan.fromPackage(pkg, selectedProfileId)
+    }
+
+    fun setSideloadTargetConfirm(on: Boolean) {
+        val target = recoverySnapshot?.effectiveTargetDevice
+        sideloadConfirmedTarget = if (on && target != null) target else null
+    }
+
+    fun sideloadTargetConfirmActive(): Boolean {
+        val target = recoverySnapshot?.effectiveTargetDevice ?: return false
+        return sideloadConfirmedTarget == target
+    }
+
+    fun setSideloadManualPackageConfirm(on: Boolean) {
+        sideloadManualPackageConfirm = on
+    }
+
+    private fun sideloadPolicy(): SideloadSafetyPolicy =
+        SideloadSafetyPolicy.standard(
+            SideloadSafetyConfig(
+                requireTrustedChecksum = requireChecksum,
+                requireDeclaredPackageDevice = requireDeclaredSideloadDevice,
+            ),
+        )
+
+    private fun sideloadApprovals(planHash: String?): SideloadApprovals = SideloadApprovals(
+        confirmedPlanHash = planHash,
+        confirmedTargetDevice = sideloadConfirmedTarget,
+        manualPackageTargetConfirmed = sideloadManualPackageConfirm,
+    )
+
+    fun runSideloadPreflight() {
+        val pkg = recoveryPackage ?: return
+        val checksum = sideloadChecksumState
+        viewModelScope.launch(io) {
+            val recReader = recoveryReader
+            val liveSnap = try {
+                recReader?.read(
+                    sessionId = sessionId,
+                    transitionEvidence = transitionCoordinator.status.continuityEvidence,
+                    queryShellProperties = false,
+                )
+            } catch (_: Exception) {
+                null
+            }
+            val profile = resolveAndSelectProfileFor(liveSnap?.effectiveTargetDevice, recovery = true)
+            val v = if (liveSnap != null) {
+                val verd = IdentityVerifier.verifyRecovery(liveSnap, profile)
+                verifiedRecovery = (verd as? RecoveryIdentityVerdict.Verified)?.identity
+                postUi { recoverySnapshot = liveSnap; recoveryVerdict = verd }
+                verifiedRecovery
+            } else {
+                verifiedRecovery
+            }
+            val plan = SideloadPlan.fromPackage(pkg, profile?.id)
+            val approvals = sideloadApprovals(plan.hash)
+            val ctx = SideloadSafetyContext(plan, profile, v, pkg, checksum, approvals)
+            val live = SideloadLiveState(liveSnap, sessionId, session.isConnected)
+            val decision = sideloadPolicy().evaluate(ctx, live)
+            postUi { sideloadPreflight = decision }
+        }
+    }
+
+    fun runSideload() {
+        if (running) return
+        val sc = sideloadClient
+        val recReader = recoveryReader
+        if (sc == null || recReader == null || linkKind != LinkKind.ADB) {
+            errorMessage = "No device in Recovery / ADB Sideload mode is connected."
+            return
+        }
+        val pkg = recoveryPackage ?: run {
+            errorMessage = "Select a recovery-flashable ROM ZIP first."
+            return
+        }
+        val checksum = sideloadChecksumState
+        val title = "ADB Sideload '${pkg.label}'"
+
+        running = true
+        needReconnect = false
+        lastReport = null
+        lastSideloadReport = null
+        cancelFlag.set(false)
+        runTitle = title
+        phase = "Starting ADB sideload"
+        progress = null
+        cancellable = true
+        errorMessage = null
+
+        viewModelScope.launch(io) {
+            val continuity = transitionCoordinator.status.continuityEvidence
+            val liveSnap = try {
+                recReader.read(sessionId = sessionId, transitionEvidence = continuity, queryShellProperties = false)
+            } catch (_: Exception) {
+                recoverySnapshot
+            }
+            val profile = resolveAndSelectProfileFor(liveSnap?.effectiveTargetDevice, recovery = true)
+            val v = if (liveSnap != null) {
+                (IdentityVerifier.verifyRecovery(liveSnap, profile) as? RecoveryIdentityVerdict.Verified)?.identity
+            } else {
+                verifiedRecovery
+            }
+            val plan = SideloadPlan.fromPackage(pkg, profile?.id)
+            val approvals = sideloadApprovals(plan.hash)
+            val engine = SideloadEngine(sc, recReader, session, sideloadPolicy(), log)
+            val ctx = SideloadSafetyContext(plan, profile, v, pkg, checksum, approvals)
+            var report: SideloadReport? = null
+            var failure: String? = null
+            try {
+                report = engine.execute(
+                    ctx = ctx,
+                    cancel = CancelSignal { cancelFlag.get() },
+                    transitionEvidence = continuity,
+                    listener = sideloadEngineListener,
+                )
+            } catch (e: Exception) {
+                failure = e.message ?: e.toString()
+                log.add("Sideload aborted by an unexpected error: $failure")
+            }
+            val redactor = Redactor(listOfNotNull(snapshot?.serial, recoverySnapshot?.serial))
+            val entry = HistoryEntry(
+                System.currentTimeMillis(),
+                title,
+                report?.status?.name ?: "ERROR",
+                plan.describe().map { redactor.redact(it) } +
+                    listOfNotNull(report?.let { redactor.redact("${it.status}: ${it.message}") }, failure?.let { "Error: $it" }),
+            )
+            verifiedRecovery = null // require fresh verification after sideload
+            postUi {
+                lastSideloadReport = report
+                needReconnect = report?.requiresReconnect == true
+                recoveryVerdict = null
+                running = false
+                cancellable = false
+                phase = ""
+                progress = null
+                if (failure != null) errorMessage = "The sideload stopped with an error: $failure"
+                history.add(entry)
+                val toSave = history.toList()
+                viewModelScope.launch(Dispatchers.IO) { historyStore.save(toSave) }
+                clearSideloadConfirmations()
+            }
+        }
+    }
+
+    private val sideloadEngineListener = object : SideloadListener {
+        override fun onPhase(phase: String) = postUi { this@AppViewModel.phase = phase }
+        override fun onProgress(bytesDone: Long, bytesTotal: Long, blocksSent: Int, totalBlocks: Long) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastProgressMs >= 100 || bytesDone == bytesTotal) {
+                lastProgressMs = now
+                postUi { progress = bytesDone to bytesTotal }
+            }
+        }
+        override fun onCancellableChanged(cancellable: Boolean) = postUi { this@AppViewModel.cancellable = cancellable }
+        override fun onRecoveryMessage(message: String) { log.add("recovery: $message") }
+    }
+
     fun temporaryBytes(): Long = importer.temporaryBytes()
     fun clearTemporaryFiles() = importer.clearTemporaryFiles()
 
-    // ================================================================== plan
+    // ================================================================== plan (Fastboot)
 
     private fun resetPlanDraft(pkg: FirmwarePackage) {
         flashRows.clear()
@@ -478,23 +971,31 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Dry run: asks the safety policy about every destructive step using a fresh device reading. Sends nothing destructive. */
     fun runPreflight(plan: OperationPlan) {
-        val profile = selectedProfile
         val pkg = firmware
-        val v = verified
         val checksum = checksumState
-        val approvals = approvals(plan.hash) // the final "Run" confirmation supplies the plan approval
         viewModelScope.launch(io) {
             val r = reader
             val snap = try { r?.read(sessionId) } catch (e: Exception) { null }
-            val ctx = SafetyContext(plan, profile, v, pkg, checksum, approvals)
+            val profile = resolveAndSelectProfileFor(snap?.product)
+            val v = if (snap != null) {
+                val verd = IdentityVerifier.verify(snap, profile)
+                verified = (verd as? IdentityVerdict.Verified)?.identity
+                postUi { snapshot = snap; verdict = verd }
+                verified
+            } else {
+                verified
+            }
+            val effectivePlan = OperationPlan.create(plan.steps, profile?.id, if (planKind == PlanKind.FLASH) pkg?.label else null)
+            val approvals = approvals(effectivePlan.hash)
+            val ctx = SafetyContext(effectivePlan, profile, v, pkg, checksum, approvals)
             val live = LiveState(snap, sessionId, session.isConnected)
             val pol = policy()
-            val lines = plan.steps.filter { it.isDestructive }.map { PreflightLine(it.canonical().substringBefore('|') + " " + it.canonical().substringAfter('|', ""), pol.evaluate(it, ctx, live)) }
+            val lines = effectivePlan.steps.filter { it.isDestructive }.map { PreflightLine(it.canonical().substringBefore('|') + " " + it.canonical().substringAfter('|', ""), pol.evaluate(it, ctx, live)) }
             postUi { preflight = lines.ifEmpty { listOf(PreflightLine("(no destructive steps)", SafetyDecision.Allowed)) } }
         }
     }
 
-    // ================================================================== execution
+    // ================================================================== execution (Fastboot)
 
     fun cancel() {
         if (cancellable) cancelFlag.set(true)
@@ -506,15 +1007,14 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         val fb = fastboot
         val rd = reader
         if (fb == null || rd == null) { errorMessage = "No Fastboot device is connected."; return }
-        val profile = selectedProfile
         val pkg = firmware
-        val v = verified
         val checksum = checksumState
-        val approvals = approvals(plan.hash)
         val title = describePlanTitle(plan)
+        val snapBefore = snapshot
         running = true
         needReconnect = false
         lastReport = null
+        lastSideloadReport = null
         cancelFlag.set(false)
         runTitle = title
         phase = "Starting"
@@ -522,8 +1022,27 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         cancellable = true
         errorMessage = null
         viewModelScope.launch(io) {
+            val freshSnap = try { rd.read(sessionId) } catch (_: Exception) { snapBefore }
+            val profile = resolveAndSelectProfileFor(freshSnap?.product)
+            val v = if (freshSnap != null) {
+                (IdentityVerifier.verify(freshSnap, profile) as? IdentityVerdict.Verified)?.identity
+            } else {
+                verified
+            }
+            val effectivePlan = OperationPlan.create(plan.steps, profile?.id, if (planKind == PlanKind.FLASH) pkg?.label else null)
+            val approvals = approvals(effectivePlan.hash)
+            effectivePlan.steps.filterIsInstance<OperationStep.Reboot>().lastOrNull()?.let { rb ->
+                val tStatus = transitionCoordinator.beginTransition(
+                    fromMode = freshSnap?.mode ?: DeviceMode.FASTBOOT_BOOTLOADER,
+                    target = rb.target,
+                    currentSessionId = sessionId,
+                    verifiedIdentity = v,
+                    fallbackSerial = freshSnap?.serial,
+                )
+                postUi { transitionStatus = tStatus }
+            }
             val engine = OperationEngine(fb, rd, session, policy(), log)
-            val ctx = SafetyContext(plan, profile, v, pkg, checksum, approvals)
+            val ctx = SafetyContext(effectivePlan, profile, v, pkg, checksum, approvals)
             var report: OperationReport? = null
             var failure: String? = null
             try {
@@ -535,14 +1054,25 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             val redactor = Redactor(listOfNotNull(snapshot?.serial))
             val entry = HistoryEntry(
                 System.currentTimeMillis(), title, report?.overall?.name ?: "ERROR",
-                plan.describe().map { redactor.redact(it) } +
+                effectivePlan.describe().map { redactor.redact(it) } +
                     (report?.outcomes?.map { redactor.redact("${it.step.canonical().substringBefore('|')}: ${it.status} - ${it.message}") } ?: listOf("Error: $failure")),
             )
-            verified = null // every new plan needs a fresh verification
+            val needsReconn = report?.requiresReconnect == true
+            if (needsReconn) {
+                verified = null
+            } else {
+                // Re-verify automatically if still connected on the same session.
+                try {
+                    val afterSnap = rd.read(sessionId)
+                    verified = (IdentityVerifier.verify(afterSnap, profile) as? IdentityVerdict.Verified)?.identity
+                } catch (_: Exception) {
+                    verified = null
+                }
+            }
             postUi {
                 lastReport = report
-                needReconnect = report?.requiresReconnect == true
-                verdict = null
+                needReconnect = needsReconn
+                if (needsReconn) verdict = null
                 running = false
                 cancellable = false
                 phase = ""
@@ -641,7 +1171,13 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     val currentMode: String
         get() = when (linkKind) {
-            LinkKind.ADB -> "ADB"
+            LinkKind.ADB -> when (adbConnectionState) {
+                AdbConnectionState.SIDELOAD -> "Recovery (ADB sideload)"
+                AdbConnectionState.RECOVERY -> "Recovery (ADB)"
+                AdbConnectionState.RESCUE -> "Recovery (Rescue ADB)"
+                AdbConnectionState.DEVICE -> "ADB (Android OS)"
+                AdbConnectionState.UNKNOWN -> "ADB"
+            }
             LinkKind.FASTBOOT -> when (snapshot?.mode) {
                 DeviceMode.FASTBOOT_BOOTLOADER -> "Fastboot (bootloader)"
                 DeviceMode.FASTBOOTD -> "FastbootD (userspace)"

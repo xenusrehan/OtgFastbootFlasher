@@ -85,6 +85,7 @@ class FastbootClient(
     fun reboot(): FastbootResult = execute("reboot", config.commandTimeoutMs)
     fun rebootBootloader(): FastbootResult = execute("reboot-bootloader", config.commandTimeoutMs)
     fun rebootFastbootd(): FastbootResult = execute("reboot-fastboot", config.commandTimeoutMs)
+    fun rebootRecovery(): FastbootResult = execute("reboot-recovery", config.commandTimeoutMs)
 
     // ---------------------------------------------------------------- destructive (module-internal)
 

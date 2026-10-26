@@ -36,6 +36,7 @@ enum class Screen(val label: String) {
     DEVICE("Device information"),
     FIRMWARE("Firmware selection"),
     PLAN("Operation plan"),
+    SIDELOAD("Recovery / Sideload"),
     CONSOLE("Flashing console"),
     HISTORY("Operation history"),
     SETTINGS("Settings and diagnostics"),
@@ -95,6 +96,7 @@ private fun Content(vm: AppViewModel, screen: Screen, go: (Screen) -> Unit) {
             Screen.DEVICE -> DeviceScreen(vm)
             Screen.FIRMWARE -> FirmwareScreen(vm)
             Screen.PLAN -> PlanScreen(vm) { go(Screen.CONSOLE) }
+            Screen.SIDELOAD -> SideloadScreen(vm) { go(Screen.CONSOLE) }
             Screen.CONSOLE -> ConsoleScreen(vm)
             Screen.HISTORY -> HistoryScreen(vm)
             Screen.SETTINGS -> SettingsScreen(vm)

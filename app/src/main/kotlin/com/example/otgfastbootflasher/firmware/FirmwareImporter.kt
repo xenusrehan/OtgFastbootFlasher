@@ -7,16 +7,18 @@ import android.os.StatFs
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import com.example.otgfastbootflasher.core.firmware.BoundedIo
-import com.example.otgfastbootflasher.core.firmware.FirmwareLoader
-import com.example.otgfastbootflasher.core.firmware.PayloadBinExtractor
-import com.example.otgfastbootflasher.core.firmware.Sha256
+import com.example.otgfastbootflasher.core.firmware.EntryKind
 import com.example.otgfastbootflasher.core.firmware.FirmwareCompatibility
-import com.example.otgfastbootflasher.core.firmware.PackageProblem
+import com.example.otgfastbootflasher.core.firmware.FirmwareLoader
 import com.example.otgfastbootflasher.core.firmware.FirmwarePackage
 import com.example.otgfastbootflasher.core.firmware.ImageSource
 import com.example.otgfastbootflasher.core.firmware.PackageKind
+import com.example.otgfastbootflasher.core.firmware.PackageProblem
+import com.example.otgfastbootflasher.core.firmware.PayloadBinExtractor
+import com.example.otgfastbootflasher.core.firmware.RecoveryPackage
+import com.example.otgfastbootflasher.core.firmware.RecoveryZipLoader
+import com.example.otgfastbootflasher.core.firmware.Sha256
 import com.example.otgfastbootflasher.core.firmware.ZipInspector
-import com.example.otgfastbootflasher.core.firmware.EntryKind
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -42,12 +44,20 @@ class UriImageSource(
 class FirmwareImporter(private val app: Application) {
     private val resolver: ContentResolver get() = app.contentResolver
     private val cacheDir: File get() = File(app.cacheDir, "firmware").also { it.mkdirs() }
+    private val sideloadCacheDir: File get() = File(app.cacheDir, "sideload").also { it.mkdirs() }
 
     fun clearTemporaryFiles() {
         cacheDir.listFiles()?.forEach { child -> if (child.isDirectory) child.deleteRecursively() else child.delete() }
+        clearRecoveryFiles()
     }
 
-    fun temporaryBytes(): Long = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    fun clearRecoveryFiles() {
+        sideloadCacheDir.listFiles()?.forEach { child -> if (child.isDirectory) child.deleteRecursively() else child.delete() }
+    }
+
+    fun temporaryBytes(): Long =
+        cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() } +
+            sideloadCacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
     fun loadImage(uri: Uri, progress: (String, Long, Long) -> Unit): FirmwarePackage {
         val (name, size) = describe(uri)
@@ -57,7 +67,7 @@ class FirmwareImporter(private val app: Application) {
     }
 
     fun loadZip(uri: Uri, progress: (String, Long, Long) -> Unit): FirmwarePackage {
-        clearTemporaryFiles()
+        cacheDir.listFiles()?.forEach { child -> if (child.isDirectory) child.deleteRecursively() else child.delete() }
         val (name, size) = describe(uri)
         if (size > 0) {
             val free = StatFs(cacheDir.path).availableBytes
@@ -116,6 +126,45 @@ class FirmwareImporter(private val app: Application) {
         val pkg = FirmwareLoader.loadZip(target, progress)
         // Re-label with the user's file name instead of the random temporary name.
         return FirmwarePackage(pkg.kind, name, pkg.images, pkg.compatibility, pkg.problems, pkg.packageSha256, pkg.ignoredExecutables)
+    }
+
+    /**
+     * Copies a user-selected recovery-flashable ROM ZIP into app-private cache (so `sideload-host` can serve blocks via
+     * random access), inspects its recovery metadata (`META-INF/com/android/metadata`, `updater-script`, `payload.bin`),
+     * and computes its full SHA-256.
+     */
+    fun loadRecoveryZip(uri: Uri, progress: (String, Long, Long) -> Unit): RecoveryPackage {
+        clearRecoveryFiles()
+        val (name, size) = describe(uri)
+        if (size > 0) {
+            val free = StatFs(sideloadCacheDir.path).availableBytes
+            if (free < size + FREE_SPACE_MARGIN) {
+                throw ImportException(
+                    "Not enough free storage to stage this ROM ZIP for sideload (needs about ${(size + FREE_SPACE_MARGIN) / (1 shl 20)} MiB, ${free / (1 shl 20)} MiB free)",
+                )
+            }
+        }
+        val target = File(sideloadCacheDir, UUID.randomUUID().toString() + ".zip")
+        try {
+            val input = resolver.openInputStream(uri) ?: throw ImportException("Cannot open the selected ROM ZIP")
+            input.use { ins ->
+                target.outputStream().use { out ->
+                    val buf = ByteArray(256 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        total += n
+                        progress("Copying $name", total, size)
+                    }
+                }
+            }
+        } catch (e: IOException) {
+            target.delete()
+            throw ImportException("Could not copy the ROM ZIP: ${e.message}")
+        }
+        return RecoveryZipLoader.load(target, name, progress)
     }
 
     fun loadDirectory(treeUri: Uri, progress: (String, Long, Long) -> Unit): FirmwarePackage {

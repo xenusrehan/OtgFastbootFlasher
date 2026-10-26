@@ -1,11 +1,9 @@
 # Supported devices
 
-**None are verified.** Destructive actions (flash, erase, unlock, slot change) are disabled for every device until a profile
-for it has been independently verified (see `docs/DEVICE_PROFILES.md`).
+The app selects the matching profile by itself from the connected phone's exact Fastboot `product` (or, for sideload,
+the recovery's `ro.product.device`). Phones with no matching profile are **not** supported: they are never verified and
+nothing destructive is allowed.
 
 | Device | Profile | Status | Allowed |
 |---|---|---|---|
-| OnePlus Nord 4 (CPH2661) | `oneplus-nord-4-cph2661` | **Unverified.** Matches the Fastboot product `pineapple` (what the unit reports; `avalon` is the community name). Not independently documented, so destructive actions stay off until you import a reviewed profile. | Read-only diagnostics and reboot only |
-
-Read-only queries and reboots work on any phone that exposes a standard Fastboot or ADB interface, but this has not been
-tested on real hardware.
+| OnePlus Nord 4 (CPH2661) | `oneplus-nord-4-cph2661` (bundled) | **Verified on the owner's statement (`pineapple`); not independently documented. Not tested on a real device by the project.** | Fastboot & Fastbootd flashing of the profile's allowlist (including chunked sparse transfers), erase `cache`, Recovery / ADB Sideload (recovery reporting `pineapple`, `avalon`, `audi` or `OP5E93L1`), diagnostics, reboot. No unlock, no slot change, no critical partitions. |

@@ -11,4 +11,7 @@ erase-allowlist:
 critical-partitions-permitted:
 allow-unlock: false
 allow-slot-change: false
+allow-chunked-download: false
+allow-sideload: false
+sideload-devices:
 notes: Template

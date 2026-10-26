@@ -68,7 +68,21 @@ fun PlanScreen(vm: AppViewModel, onOpenConsole: () -> Unit) {
             PlanKind.REBOOT -> SectionCard("Reboot the phone") {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     RebootTarget.entries.forEach { t ->
-                        FilterChip(selected = vm.rebootTarget == t, onClick = { vm.rebootTarget = t }, label = { Text(when (t) { RebootTarget.NORMAL -> "Normal"; RebootTarget.BOOTLOADER -> "Bootloader"; RebootTarget.FASTBOOTD -> "FastbootD" }) })
+                        FilterChip(
+                            selected = vm.rebootTarget == t,
+                            onClick = { vm.rebootTarget = t },
+                            label = {
+                                Text(
+                                    when (t) {
+                                        RebootTarget.NORMAL -> "Normal"
+                                        RebootTarget.BOOTLOADER -> "Bootloader"
+                                        RebootTarget.FASTBOOTD -> "FastbootD"
+                                        RebootTarget.RECOVERY -> "Recovery"
+                                        RebootTarget.SIDELOAD -> "Recovery (sideload)"
+                                    },
+                                )
+                            },
+                        )
                     }
                 }
                 Text("A reboot is not destructive, but the phone leaves the bus and must be verified again afterwards.", style = MaterialTheme.typography.bodySmall)

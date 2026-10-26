@@ -1,6 +1,8 @@
 package com.example.otgfastbootflasher.core.operations
 
 import com.example.otgfastbootflasher.core.device.DeviceProfileParser
+import com.example.otgfastbootflasher.core.device.PartitionClasses
+import com.example.otgfastbootflasher.core.device.ProfileMatcher
 import com.example.otgfastbootflasher.core.fastboot.CancelSignal
 import com.example.otgfastbootflasher.core.firmware.ChecksumState
 import com.example.otgfastbootflasher.core.firmware.FirmwareLoader
@@ -79,7 +81,7 @@ class OperationEngineSafetyTest {
         assertTrue(s.device.destructiveCommands.isEmpty())
     }
 
-    // ------------------------------------------------------------------ the bundled OnePlus Nord 4 profile (fastboot product 'pineapple', as reported by the unit)
+    // ------------------------------------------------------------------ the bundled OnePlus Nord 4 profile (fastboot product 'pineapple') and auto-identification
 
     private fun nord4Profile() = DeviceProfileParser.parse(findProfilesDir().resolve("oneplus-nord-4-cph2661.profile").readText())
 
@@ -94,27 +96,50 @@ class OperationEngineSafetyTest {
 
     private fun nord4Device() = FakeFastbootDevice(FakeFastbootDevice.DEFAULT_VARS + mapOf("product" to "pineapple", "variant" to "CPH2661"))
 
-    @Test fun shippedNord4ProfileExpectsTheProductTheDeviceReportsAndStaysUnverified() {
+    @Test fun shippedNord4ProfileIsVerifiedMatchesOnlyPineappleAndGrantsNoDangerousRights() {
         val p = nord4Profile()
         assertEquals("CPH2661", p.model)
-        assertEquals(setOf("pineapple"), p.fastbootProducts)
-        assertFalse("the bundled profile must not grant destructive rights by itself", p.isVerified)
-        assertTrue(p.flashAllowlist.isEmpty() && p.eraseAllowlist.isEmpty())
-        assertFalse(p.allowUnlock || p.allowSlotChange)
+        assertEquals("exact product only, no aliases", setOf("pineapple"), p.fastbootProducts)
+        assertTrue(p.isVerified)
+        assertTrue("a verified profile must carry its evidence", !p.evidence.isNullOrBlank())
+        assertTrue(p.allowChunkedDownload && p.allowSideload)
+        assertTrue("boot" in p.flashAllowlist && "super" in p.flashAllowlist && "system_a" in p.flashAllowlist)
+        assertTrue("no critical partition may be flashable: ${p.flashAllowlist}", p.flashAllowlist.none { PartitionClasses.isCritical(it) })
+        assertTrue("no critical partition may be erasable: ${p.eraseAllowlist}", p.eraseAllowlist.none { PartitionClasses.isCritical(it) })
+        assertTrue(p.criticalPermitted.isEmpty())
+        assertFalse("the bundled profile must never unlock the bootloader", p.allowUnlock)
+        assertFalse("the bundled profile must never change the active slot", p.allowSlotChange)
+        assertFalse("another variant's OTA code must not be accepted", "OP5D5BL1" in p.acceptedSideloadDevices)
     }
 
-    @Test fun nord4ReportingPineappleMatchesTheProfileProductButIsNotVerifiedWhileTheProfileIsUnverified() {
+    @Test fun nord4ReportingPineappleIsRecognisedAndVerifiedWithoutImportingAnything() {
         val rig = Fixtures.rig(nord4Device())
         val snap = rig.reader.read(1)
         assertEquals("pineapple", snap.product)
         val verdict = IdentityVerifier.verify(snap, nord4Profile())
-        assertTrue(verdict is IdentityVerdict.NotVerified)
-        val codes = (verdict as IdentityVerdict.NotVerified).violations.map { it.code }
-        assertFalse("product must match: $codes", ViolationCode.PRODUCT_MISMATCH in codes)
-        assertTrue(codes.toString(), ViolationCode.PROFILE_UNVERIFIED in codes)
+        assertTrue("Expected Verified, got $verdict", verdict is IdentityVerdict.Verified)
+        // The app's automatic selection picks exactly this bundled profile.
+        val chosen = ProfileMatcher.choose(ProfileMatcher.forFastbootProduct(listOf(nord4Profile()), snap.product), null)
+        assertEquals("oneplus-nord-4-cph2661", chosen?.id)
     }
 
-    @Test fun aPhoneReportingAnyOtherProductDoesNotMatchTheNord4Profile() {
+    @Test fun anUnknownPhoneGetsNoProfileAndIsNeverVerifiedOrGivenFlashRights() {
+        val device = FakeFastbootDevice(FakeFastbootDevice.DEFAULT_VARS + mapOf("product" to "otherphone"))
+        val rig = Fixtures.rig(device)
+        val snap = rig.reader.read(1)
+        assertTrue(ProfileMatcher.forFastbootProduct(listOf(nord4Profile()), snap.product).isEmpty())
+        val verdict = IdentityVerifier.verify(snap, null)
+        assertTrue(verdict is IdentityVerdict.NotVerified)
+        assertTrue((verdict as IdentityVerdict.NotVerified).violations.any { it.code == ViolationCode.NO_PROFILE })
+        val pkg = Fixtures.pkg()
+        val plan = Fixtures.flashPlan(pkg)
+        val forged = Fixtures.verifiedFor(Fixtures.profile(products = "otherphone"), snap)
+        val report = rig.engine.execute(Fixtures.ctx(plan, null, forged, pkg, Fixtures.approvalsFor(plan, product = "otherphone")), noCancel())
+        assertEquals(OverallStatus.BLOCKED, report.overall)
+        assertTrue(device.destructiveCommands.isEmpty())
+    }
+
+    @Test fun aPhoneReportingAnyOtherFastbootProductDoesNotMatchTheNord4FastbootProfile() {
         val device = FakeFastbootDevice(FakeFastbootDevice.DEFAULT_VARS + mapOf("product" to "avalon"))
         val rig = Fixtures.rig(device)
         val verdict = IdentityVerifier.verify(rig.reader.read(1), nord4Profile())
@@ -123,10 +148,10 @@ class OperationEngineSafetyTest {
         assertEquals("avalon", mismatch.detected)
     }
 
-    @Test fun unverifiedNord4ProfileBlocksFlashEraseAndUnlockEvenWithAForgedVerifiedIdentity() {
+    @Test fun unverifiedProfileBlocksFlashEraseAndUnlockEvenWithAForgedVerifiedIdentity() {
         val device = nord4Device()
         val rig = Fixtures.rig(device)
-        val p = nord4Profile()
+        val p = Fixtures.profile(verified = false, products = "pineapple", flash = "", erase = "")
         val pkg = Fixtures.pkg()
         // Even a (hypothetically) forged "verified" identity cannot get past the policy, which re-reads the device.
         val forged = Fixtures.verifiedFor(p, rig.reader.read(device.sessionId))
@@ -144,6 +169,39 @@ class OperationEngineSafetyTest {
             rig.engine.reset()
         }
         assertTrue("nothing destructive may reach the phone: ${device.commands}", device.destructiveCommands.isEmpty())
+    }
+
+    @Test fun nord4ProfileBlocksUnlockSlotChangeCriticalFlashAndMiscEraseEvenForAVerifiedMatchingPhone() {
+        val device = nord4Device()
+        val rig = Fixtures.rig(device)
+        val p = nord4Profile()
+        val pkg = Fixtures.pkg()
+        val verified = Fixtures.verify(rig, p)
+        val plans = listOf(
+            Fixtures.flashPlan(pkg, partition = "modem"),
+            Fixtures.flashPlan(pkg, partition = "userdata"),
+            OperationPlan.create(listOf(OperationStep.Erase("misc")), p.id, null),
+            OperationPlan.create(listOf(OperationStep.Erase("userdata")), p.id, null),
+            OperationPlan.create(listOf(OperationStep.Unlock), p.id, null),
+        )
+        for (plan in plans) {
+            val approvals = Approvals(plan.hash, setOf("misc", "userdata", "modem"), true, "pineapple", "pineapple", setOf("modem", "userdata"))
+            val report = rig.engine.execute(Fixtures.ctx(plan, p, verified, pkg, approvals), noCancel())
+            assertEquals(plan.describe().toString(), OverallStatus.BLOCKED, report.overall)
+            rig.engine.reset()
+        }
+        assertTrue("nothing destructive may reach the phone: ${device.commands}", device.destructiveCommands.isEmpty())
+    }
+
+    @Test fun nord4ProfileAllowsAnApprovedBootImageFlashOnAMatchingPhone() {
+        val device = nord4Device()
+        val rig = Fixtures.rig(device)
+        val p = nord4Profile()
+        val pkg = Fixtures.pkg()
+        val verified = Fixtures.verify(rig, p)
+        val plan = Fixtures.flashPlan(pkg)
+        val report = rig.engine.execute(Fixtures.ctx(plan, p, verified, pkg, Fixtures.approvalsFor(plan, product = "pineapple")), noCancel())
+        assertEquals(report.outcomes.toString(), OverallStatus.SUCCEEDED, report.overall)
     }
 
     @Test fun nord4ReadOnlyDiagnosticsStillWork() {

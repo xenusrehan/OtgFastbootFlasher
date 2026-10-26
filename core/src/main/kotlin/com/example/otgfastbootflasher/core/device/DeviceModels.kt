@@ -1,6 +1,6 @@
 package com.example.otgfastbootflasher.core.device
 
-enum class DeviceMode { ADB, FASTBOOT_BOOTLOADER, FASTBOOTD, UNKNOWN }
+enum class DeviceMode { ADB, FASTBOOT_BOOTLOADER, FASTBOOTD, RECOVERY, SIDELOAD, UNKNOWN }
 
 /**
  * A point-in-time reading of what a connected device reports about itself.

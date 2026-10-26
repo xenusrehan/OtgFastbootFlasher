@@ -43,10 +43,14 @@ fun SettingsScreen(vm: AppViewModel) {
         SectionCard("Safety") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Switch(checked = vm.requireChecksum, onCheckedChange = { vm.updateRequireChecksum(it) })
-                Text("Require a matching reference checksum before flashing")
+                Text("Require a matching reference checksum before flashing or sideloading")
             }
-            if (!vm.requireChecksum) Notice("Checksum not required: a corrupted or tampered download is then caught only by the archive's own integrity data. A checksum you DO supply that does not match still blocks flashing.", Tone.WARN)
-            Text("Identity checks, partition allowlists, plan confirmation and the other safety rules cannot be switched off.", style = MaterialTheme.typography.bodySmall)
+            if (!vm.requireChecksum) Notice("Checksum not required: a corrupted or tampered download is then caught only by the archive's own integrity data. A checksum you DO supply that does not match still blocks flashing and sideloading.", Tone.WARN)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Switch(checked = vm.requireDeclaredSideloadDevice, onCheckedChange = { vm.updateRequireDeclaredSideloadDevice(it) })
+                Text("Require ROM ZIP metadata to declare the target device before sideloading")
+            }
+            Text("Identity checks, partition allowlists, sideload permits, plan confirmation and the other safety rules cannot be switched off.", style = MaterialTheme.typography.bodySmall)
         }
 
         SectionCard("Privacy") {
@@ -67,7 +71,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 Column {
                     Text("${p.marketingName} (${p.id})")
                     Text("Verification: ${if (p.isVerified) "VERIFIED" else "unverified"}; products: ${p.fastbootProducts.sorted().joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
-                    Text("Flash: ${p.flashAllowlist.sorted().joinToString(", ").ifEmpty { "none" }}; erase: ${p.eraseAllowlist.sorted().joinToString(", ").ifEmpty { "none" }}; unlock: ${p.allowUnlock}; slot change: ${p.allowSlotChange}", style = MaterialTheme.typography.bodySmall)
+                    Text("Flash: ${p.flashAllowlist.sorted().joinToString(", ").ifEmpty { "none" }}; erase: ${p.eraseAllowlist.sorted().joinToString(", ").ifEmpty { "none" }}; unlock: ${p.allowUnlock}; slot change: ${p.allowSlotChange}; sideload: ${p.allowSideload}", style = MaterialTheme.typography.bodySmall)
                     p.evidence?.let { Text("Evidence: $it", style = MaterialTheme.typography.bodySmall) }
                     p.notes?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     if (vm.isImportedProfile(p.id)) OutlinedButton(onClick = { vm.removeImportedProfile(p.id) }) { Text("Remove imported profile") }
@@ -86,7 +90,7 @@ fun SettingsScreen(vm: AppViewModel) {
         SectionCard("About") {
             KeyValue("Application id", context.packageName)
             KeyValue("Version", "${BuildConfig.VERSION_NAME} (not tested on real hardware)")
-            Text("See THIRD_PARTY_NOTICES.md and KNOWN_LIMITATIONS.md in the source project. No profile is verified out of the box, so flashing is disabled until you add one.", style = MaterialTheme.typography.bodySmall)
+            Text("See THIRD_PARTY_NOTICES.md and KNOWN_LIMITATIONS.md in the source project. No profile is verified out of the box, so flashing and sideloading are disabled until you add one.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

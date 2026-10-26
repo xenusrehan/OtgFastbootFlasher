@@ -1,5 +1,6 @@
 package com.example.otgfastbootflasher.core.safety
 
+import com.example.otgfastbootflasher.core.adb.RecoverySnapshot
 import com.example.otgfastbootflasher.core.device.DeviceProfile
 import com.example.otgfastbootflasher.core.device.DeviceSnapshot
 import com.example.otgfastbootflasher.core.firmware.ChecksumState
@@ -13,6 +14,7 @@ enum class ViolationCode {
     IMAGE_CHANGED, IMAGE_TOO_LARGE, FIRMWARE_INCOMPATIBLE, FIRMWARE_VERSION_MISMATCH, MANUAL_CONFIRMATION_REQUIRED,
     CHECKSUM_MISMATCH, CHECKSUM_REQUIRED, UNLOCK_NOT_PERMITTED, UNLOCK_NOT_CONFIRMED, UNLOCK_STATE_AMBIGUOUS,
     ALREADY_UNLOCKED, ERASE_NOT_CONFIRMED, SLOT_CHANGE_NOT_PERMITTED, SLOT_INVALID,
+    INVALID_PACKAGE_TYPE, INSUFFICIENT_COMPATIBILITY_EVIDENCE, SIDELOAD_NOT_PERMITTED, RECOVERY_STATE_INVALID,
 }
 
 /** One reason a step was refused, with the exact values involved so the UI can show them. */
@@ -48,6 +50,18 @@ data class Approvals(
 
 /** A device reading that was matched against a verified profile. Produced only by [IdentityVerifier]. */
 class VerifiedIdentity internal constructor(val snapshot: DeviceSnapshot, val profile: DeviceProfile)
+
+/** A recovery/sideload reading that was matched against a verified profile. Produced only by [IdentityVerifier]. */
+class VerifiedRecoveryIdentity internal constructor(
+    val snapshot: RecoverySnapshot,
+    val profile: DeviceProfile,
+    val targetDevice: String,
+)
+
+sealed class RecoveryIdentityVerdict {
+    class Verified(val identity: VerifiedRecoveryIdentity) : RecoveryIdentityVerdict()
+    data class NotVerified(val violations: List<Violation>) : RecoveryIdentityVerdict()
+}
 
 data class SafetyConfig(
     /** When true (default) flashing needs a reference checksum the user supplied and that matched. A mismatch always blocks. */

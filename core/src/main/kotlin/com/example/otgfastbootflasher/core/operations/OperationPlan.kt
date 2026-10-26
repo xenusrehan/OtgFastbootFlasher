@@ -5,7 +5,7 @@ import com.example.otgfastbootflasher.core.firmware.Hex
 import com.example.otgfastbootflasher.core.firmware.Sha256
 import java.util.UUID
 
-enum class RebootTarget { NORMAL, BOOTLOADER, FASTBOOTD }
+enum class RebootTarget { NORMAL, BOOTLOADER, FASTBOOTD, RECOVERY, SIDELOAD }
 
 sealed class OperationStep {
     /** True for anything that writes to, erases or changes the security state of the device. */

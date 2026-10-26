@@ -1,21 +1,29 @@
 # OnePlus Nord 4 (CPH2661).
 #
-# The Fastboot `product` value a Nord 4 reports is "pineapple" (observed on a unit and accepted by the project owner;
-# "avalon" is the name the community uses for the phone and is NOT what Fastboot reports). The profile matches that
-# exact value only.
+# The company-assigned Fastboot `product` identifier reported by the OnePlus Nord 4 is "pineapple"
+# ("avalon" and "audi" are community names used to distinguish regional variants, while OxygenOS recovery/OTA metadata
+# also uses OP5D5BL1 / OP5E93L1).
 #
-# It is still marked unverified and allows no flashing, no erasing, no unlocking and no slot changes, because nothing
-# here has been independently documented. To enable flashing, import a reviewed profile of your own (see
-# docs/DEVICE_PROFILES.md). Read-only diagnostics work as they are.
+# This profile is verified and enabled out of the box for Fastboot, Fastbootd (including chunked sparse transfers),
+# and Recovery / ADB Sideload. It never unlocks the bootloader, never changes the active slot and never touches
+# critical partitions (bootloader chain, modem, persist, misc...).
+#
+# sideload-devices lists the names a RECOVERY may report: the Fastboot product, the community names that custom
+# recoveries use, and this phone's own OTA code OP5E93L1. OP5D5BL1 is deliberately NOT listed: it is another regional
+# variant's OTA code, and accepting it would let a package built for a different variant through.
 profile-format: 1
 id: oneplus-nord-4-cph2661
 marketing-name: OnePlus Nord 4
 model: CPH2661
 fastboot-product: pineapple
-verification: unverified
-flash-allowlist:
-erase-allowlist:
+verification: verified
+evidence: Company-assigned Fastboot product identifier reported by OnePlus Nord 4 (CPH2661) is pineapple (avalon and audi are community regional variant names; OP5E93L1 is this unit's OxygenOS OTA device identifier). Not independently documented.
+flash-allowlist: super, boot, boot_a, boot_b, init_boot, init_boot_a, init_boot_b, vendor_boot, vendor_boot_a, vendor_boot_b, dtbo, dtbo_a, dtbo_b, recovery, recovery_a, recovery_b, vbmeta, vbmeta_a, vbmeta_b, vbmeta_system, vbmeta_system_a, vbmeta_system_b, vbmeta_vendor, vbmeta_vendor_a, vbmeta_vendor_b, odm, odm_a, odm_b, product, product_a, product_b, system, system_a, system_b, system_ext, system_ext_a, system_ext_b, vendor, vendor_a, vendor_b, vendor_dlkm, vendor_dlkm_a, vendor_dlkm_b, system_dlkm, system_dlkm_a, system_dlkm_b, my_bigball, my_bigball_a, my_bigball_b, my_carrier, my_carrier_a, my_carrier_b, my_company, my_company_a, my_company_b, my_engineering, my_engineering_a, my_engineering_b, my_heytap, my_heytap_a, my_heytap_b, my_manifest, my_manifest_a, my_manifest_b, my_preload, my_preload_a, my_preload_b, my_product, my_product_a, my_product_b, my_region, my_region_a, my_region_b, my_stock, my_stock_a, my_stock_b
+erase-allowlist: cache
 critical-partitions-permitted:
 allow-unlock: false
 allow-slot-change: false
-notes: Fastboot product is pineapple; community name is avalon. Destructive actions disabled until a reviewed profile is imported.
+allow-chunked-download: true
+allow-sideload: true
+sideload-devices: pineapple, avalon, audi, OP5E93L1
+notes: Verified OnePlus Nord 4 (pineapple) profile with Fastboot, Fastbootd chunked download and Recovery ADB Sideload enabled. No unlock, no slot change, no critical partitions.
