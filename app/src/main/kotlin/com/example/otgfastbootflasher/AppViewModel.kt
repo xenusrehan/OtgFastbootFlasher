@@ -749,7 +749,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         return sideloadConfirmedTarget == target
     }
 
-    fun setSideloadManualPackageConfirm(on: Boolean) {
+    fun confirmSideloadManualPackage(on: Boolean) {
         sideloadManualPackageConfirm = on
     }
 
