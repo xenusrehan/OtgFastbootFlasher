@@ -221,3 +221,57 @@ jobs:
             app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/release/SHA256SUMS.txt
             app/build/outputs/apk/release/SIGNING.txt
+
+  publish:
+    name: Publish the "builds" release (what the in-app updater reads)
+    needs: [apk, release]
+    # Only pushes to the default branch publish, so an experimental branch can never replace the build people install.
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-builds
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMMIT_MSG: ${{ github.event.head_commit.message }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+      - name: Replace the release called "builds" with this build
+        run: |
+          set -euo pipefail
+          VERSION="$(grep '^versionName=' version.properties | cut -d= -f2 | tr -d ' \r')"
+          RUN="$GITHUB_RUN_NUMBER"
+          SHORT="${GITHUB_SHA:0:7}"
+          mkdir -p out
+          rel="$(ls dl/otg-fastboot-flasher-release/*.apk | head -1)"
+          cp "$rel" "out/otg-fastboot-flasher-${VERSION}-b${RUN}-release.apk"
+          dbg=""
+          if ls dl/otg-fastboot-flasher-debug/*.apk > /dev/null 2>&1; then
+            dbg="$(ls dl/otg-fastboot-flasher-debug/*.apk | head -1)"
+            cp "$dbg" "out/otg-fastboot-flasher-${VERSION}-b${RUN}-debug.apk"
+          else
+            echo "::warning title=No debug APK in the release::The debug job used the temporary key, so only the release APK is published."
+          fi
+          (cd out && sha256sum *.apk > SHA256SUMS.txt)
+          {
+            echo "build=$RUN"
+            echo "version=$VERSION"
+            echo "commit=$SHORT"
+            if [ -n "$dbg" ]; then
+              echo "sha256-debug=$(sha256sum "out/otg-fastboot-flasher-${VERSION}-b${RUN}-debug.apk" | cut -d' ' -f1)"
+            fi
+            echo "sha256-release=$(sha256sum "out/otg-fastboot-flasher-${VERSION}-b${RUN}-release.apk" | cut -d' ' -f1)"
+            echo
+            echo "## What's new"
+            printf '%s\n' "$COMMIT_MSG"
+          } > notes.md
+          cat notes.md
+          # One rolling release: the app always asks for the tag "builds", so the newest push simply replaces the old one.
+          gh release delete builds --cleanup-tag --yes || true
+          gh release create builds out/* --target "$GITHUB_SHA" --prerelease \
+            --title "Build ${RUN} (${VERSION})" --notes-file notes.md

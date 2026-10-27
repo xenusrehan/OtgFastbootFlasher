@@ -21,6 +21,7 @@ import com.example.otgfastbootflasher.core.safety.RecoveryIdentityVerdict
 fun DashboardScreen(vm: AppViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ScreenTitle("Dashboard")
+        UpdateBanner(vm)
 
         SectionCard("USB connection") {
             val connected = vm.linkKind != LinkKind.NONE

@@ -58,7 +58,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 Switch(checked = vm.revealSerial, onCheckedChange = { vm.revealSerial = it })
                 Text("Show full serial numbers on screen")
             }
-            Text("This app has no network permission. Device identifiers, firmware and logs never leave this tablet unless you save a file yourself.", style = MaterialTheme.typography.bodySmall)
+            Text("The app uses the network only to ask GitHub whether a newer version exists (see App updates). Device identifiers, firmware and logs never leave this tablet unless you save a file yourself.", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { exportLauncher.launch("otg-flasher-log.txt") }) { Text("Save redacted log as file") }
                 OutlinedButton(onClick = { vm.clearConsole() }) { Text("Clear log") }
@@ -82,6 +82,8 @@ fun SettingsScreen(vm: AppViewModel) {
             Text("A profile marked 'verified' enables the actions it lists. This app cannot check that its evidence is true: only import profiles you have verified yourself against the phone's documentation.", style = MaterialTheme.typography.bodySmall)
         }
 
+        UpdateCard(vm)
+
         SectionCard("Storage") {
             Text("Temporary firmware copies: ${formatBytes(tempBytes)}")
             OutlinedButton(onClick = { vm.clearTemporaryFiles(); tempBytes = vm.temporaryBytes() }) { Text("Clear temporary files") }
@@ -90,7 +92,7 @@ fun SettingsScreen(vm: AppViewModel) {
         SectionCard("About") {
             KeyValue("Application id", context.packageName)
             KeyValue("Version", "${BuildConfig.VERSION_NAME} (not tested on real hardware)")
-            Text("See THIRD_PARTY_NOTICES.md and KNOWN_LIMITATIONS.md in the source project. No profile is verified out of the box, so flashing and sideloading are disabled until you add one.", style = MaterialTheme.typography.bodySmall)
+            Text("See THIRD_PARTY_NOTICES.md and KNOWN_LIMITATIONS.md in the source project. The bundled OnePlus Nord 4 profile is verified on the owner's statement only; other phones need a profile you import.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

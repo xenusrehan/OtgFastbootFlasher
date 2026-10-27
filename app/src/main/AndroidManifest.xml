@@ -7,9 +7,12 @@
         android:required="true" />
 
     <!--
-        There is deliberately NO android.permission.INTERNET here. The app cannot send device identifiers, firmware
-        contents or logs anywhere, even by accident. Exporting a log is an explicit "save as file" action by the user.
+        INTERNET is requested for exactly one purpose: asking GitHub whether a newer build has been published (see
+        docs/UPDATES.md and app/.../data/UpdateRepository.kt, the only network code). That request carries no device
+        identifier, firmware content or log. Everything else stays on the tablet; exporting a log is still an explicit
+        "save as file" action by the user.
     -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:allowBackup="false"

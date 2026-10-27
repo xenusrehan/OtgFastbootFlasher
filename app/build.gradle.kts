@@ -17,6 +17,10 @@ val otgVersionProps = Properties().apply {
 }
 val otgVersionCode: Int = otgVersionProps.getProperty("versionCode").trim().toInt()
 val otgBaseName: String = otgVersionProps.getProperty("versionName").trim()
+// Which GitHub repository the in-app updater asks. GitHub Actions provides GITHUB_REPOSITORY (owner/name); a local build
+// can pass -Potg.updateRepo=owner/name. Without either, update checks are simply switched off.
+val otgUpdateRepo: String = providers.environmentVariable("GITHUB_REPOSITORY")
+    .orElse(providers.gradleProperty("otg.updateRepo")).orElse("").get().trim()
 val otgBuildSuffix: String = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.let { run ->
     "+b$run." + (providers.environmentVariable("GITHUB_SHA").orNull?.take(7) ?: "local")
 } ?: ""
@@ -38,6 +42,7 @@ android {
         targetSdk = 35
         versionCode = otgVersionCode
         versionName = otgBaseName + otgBuildSuffix
+        buildConfigField("String", "UPDATE_REPO", "\"$otgUpdateRepo\"")
     }
 
     signingConfigs {

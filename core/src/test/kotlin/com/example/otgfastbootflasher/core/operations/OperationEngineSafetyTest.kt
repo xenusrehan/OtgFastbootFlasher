@@ -204,6 +204,22 @@ class OperationEngineSafetyTest {
         assertEquals(report.outcomes.toString(), OverallStatus.SUCCEEDED, report.overall)
     }
 
+    @Test fun theLogNamesThePartitionImageDeviceStateAndTimingOfEveryStep() {
+        val log = com.example.otgfastbootflasher.core.logging.OperationLog()
+        val device = nord4Device()
+        val rig = Fixtures.rig(device, log = log)
+        val p = nord4Profile()
+        val pkg = Fixtures.pkg()
+        val verified = Fixtures.verify(rig, p)
+        val plan = Fixtures.flashPlan(pkg)
+        rig.engine.execute(Fixtures.ctx(plan, p, verified, pkg, Fixtures.approvalsFor(plan, product = "pineapple")), noCancel())
+        val text = log.snapshot().joinToString("\n") { it.text }
+        assertTrue(text, text.contains("FLASH boot.img") && text.contains("-> partition 'boot'"))
+        assertTrue(text, text.contains("Device before the run: mode=FASTBOOT_BOOTLOADER, product=pineapple"))
+        assertTrue(text, text.contains("active slot=") && text.contains("bootloader unlocked="))
+        assertTrue(text, Regex("Step 1 \\(flash\\): SUCCEEDED .* \\[\\d+ ms\\]").containsMatchIn(text))
+    }
+
     @Test fun nord4ReadOnlyDiagnosticsStillWork() {
         val rig = Fixtures.rig(nord4Device())
         val snap = rig.reader.read(1, includeAllVars = true)

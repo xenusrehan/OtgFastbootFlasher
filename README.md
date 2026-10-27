@@ -111,7 +111,7 @@ can reconstruct partition image files into app-private cache for Fastboot flashi
 OTA/ROM ZIP to recovery over `adb sideload`, use the **Recovery / Sideload** screen instead.
 
 ## Privacy
-The manifest declares **no INTERNET permission**. Device identifiers, firmware contents and logs cannot be transmitted.
+The manifest declares the INTERNET permission for one purpose only: asking GitHub whether a newer build exists (`docs/UPDATES.md`). That single request sends no device identifier, firmware content or log, and `UpdateRepository.kt` is the only network code in the app.
 Logs are redacted (serials masked) and exported only when you press "Save redacted log as file".
 
 ## Licence

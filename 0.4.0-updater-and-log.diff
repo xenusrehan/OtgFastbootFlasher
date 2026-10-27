@@ -1,0 +1,895 @@
+diff -ruN a/.github/workflows/build.yml b/.github/workflows/build.yml
+--- a/.github/workflows/build.yml	2026-10-27 08:57:02.417388882 +0530
++++ b/.github/workflows/build.yml	2026-10-27 08:57:02.421288587 +0530
+@@ -221,3 +221,57 @@
+             app/build/outputs/apk/release/*.apk
+             app/build/outputs/apk/release/SHA256SUMS.txt
+             app/build/outputs/apk/release/SIGNING.txt
++
++  publish:
++    name: Publish the "builds" release (what the in-app updater reads)
++    needs: [apk, release]
++    # Only pushes to the default branch publish, so an experimental branch can never replace the build people install.
++    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
++    runs-on: ubuntu-latest
++    permissions:
++      contents: write
++    concurrency:
++      group: publish-builds
++      cancel-in-progress: false
++    env:
++      GH_TOKEN: ${{ github.token }}
++      COMMIT_MSG: ${{ github.event.head_commit.message }}
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/download-artifact@v4
++        with:
++          path: dl
++      - name: Replace the release called "builds" with this build
++        run: |
++          set -euo pipefail
++          VERSION="$(grep '^versionName=' version.properties | cut -d= -f2 | tr -d ' \r')"
++          RUN="$GITHUB_RUN_NUMBER"
++          SHORT="${GITHUB_SHA:0:7}"
++          mkdir -p out
++          rel="$(ls dl/otg-fastboot-flasher-release/*.apk | head -1)"
++          cp "$rel" "out/otg-fastboot-flasher-${VERSION}-b${RUN}-release.apk"
++          dbg=""
++          if ls dl/otg-fastboot-flasher-debug/*.apk > /dev/null 2>&1; then
++            dbg="$(ls dl/otg-fastboot-flasher-debug/*.apk | head -1)"
++            cp "$dbg" "out/otg-fastboot-flasher-${VERSION}-b${RUN}-debug.apk"
++          else
++            echo "::warning title=No debug APK in the release::The debug job used the temporary key, so only the release APK is published."
++          fi
++          (cd out && sha256sum *.apk > SHA256SUMS.txt)
++          {
++            echo "build=$RUN"
++            echo "version=$VERSION"
++            echo "commit=$SHORT"
++            if [ -n "$dbg" ]; then
++              echo "sha256-debug=$(sha256sum "out/otg-fastboot-flasher-${VERSION}-b${RUN}-debug.apk" | cut -d' ' -f1)"
++            fi
++            echo "sha256-release=$(sha256sum "out/otg-fastboot-flasher-${VERSION}-b${RUN}-release.apk" | cut -d' ' -f1)"
++            echo
++            echo "## What's new"
++            printf '%s\n' "$COMMIT_MSG"
++          } > notes.md
++          cat notes.md
++          # One rolling release: the app always asks for the tag "builds", so the newest push simply replaces the old one.
++          gh release delete builds --cleanup-tag --yes || true
++          gh release create builds out/* --target "$GITHUB_SHA" --prerelease \
++            --title "Build ${RUN} (${VERSION})" --notes-file notes.md
+diff -ruN a/README.md b/README.md
+--- a/README.md	2026-10-27 08:57:02.418051682 +0530
++++ b/README.md	2026-10-27 08:57:02.421332253 +0530
+@@ -111,7 +111,7 @@
+ OTA/ROM ZIP to recovery over `adb sideload`, use the **Recovery / Sideload** screen instead.
+ 
+ ## Privacy
+-The manifest declares **no INTERNET permission**. Device identifiers, firmware contents and logs cannot be transmitted.
++The manifest declares the INTERNET permission for one purpose only: asking GitHub whether a newer build exists (`docs/UPDATES.md`). That single request sends no device identifier, firmware content or log, and `UpdateRepository.kt` is the only network code in the app.
+ Logs are redacted (serials masked) and exported only when you press "Save redacted log as file".
+ 
+ ## Licence
+diff -ruN a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts	2026-10-27 08:57:02.417418453 +0530
++++ b/app/build.gradle.kts	2026-10-27 08:57:02.421392407 +0530
+@@ -17,6 +17,10 @@
+ }
+ val otgVersionCode: Int = otgVersionProps.getProperty("versionCode").trim().toInt()
+ val otgBaseName: String = otgVersionProps.getProperty("versionName").trim()
++// Which GitHub repository the in-app updater asks. GitHub Actions provides GITHUB_REPOSITORY (owner/name); a local build
++// can pass -Potg.updateRepo=owner/name. Without either, update checks are simply switched off.
++val otgUpdateRepo: String = providers.environmentVariable("GITHUB_REPOSITORY")
++    .orElse(providers.gradleProperty("otg.updateRepo")).orElse("").get().trim()
+ val otgBuildSuffix: String = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.let { run ->
+     "+b$run." + (providers.environmentVariable("GITHUB_SHA").orNull?.take(7) ?: "local")
+ } ?: ""
+@@ -38,6 +42,7 @@
+         targetSdk = 35
+         versionCode = otgVersionCode
+         versionName = otgBaseName + otgBuildSuffix
++        buildConfigField("String", "UPDATE_REPO", "\"$otgUpdateRepo\"")
+     }
+ 
+     signingConfigs {
+diff -ruN a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+--- a/app/src/main/AndroidManifest.xml	2026-10-27 08:57:02.418015260 +0530
++++ b/app/src/main/AndroidManifest.xml	2026-10-27 08:57:02.421432101 +0530
+@@ -7,9 +7,12 @@
+         android:required="true" />
+ 
+     <!--
+-        There is deliberately NO android.permission.INTERNET here. The app cannot send device identifiers, firmware
+-        contents or logs anywhere, even by accident. Exporting a log is an explicit "save as file" action by the user.
++        INTERNET is requested for exactly one purpose: asking GitHub whether a newer build has been published (see
++        docs/UPDATES.md and app/.../data/UpdateRepository.kt, the only network code). That request carries no device
++        identifier, firmware content or log. Everything else stays on the tablet; exporting a log is still an explicit
++        "save as file" action by the user.
+     -->
++    <uses-permission android:name="android.permission.INTERNET" />
+ 
+     <application
+         android:allowBackup="false"
+diff -ruN a/app/src/main/kotlin/com/example/otgfastbootflasher/AppViewModel.kt b/app/src/main/kotlin/com/example/otgfastbootflasher/AppViewModel.kt
+--- a/app/src/main/kotlin/com/example/otgfastbootflasher/AppViewModel.kt	2026-10-27 08:57:02.417869179 +0530
++++ b/app/src/main/kotlin/com/example/otgfastbootflasher/AppViewModel.kt	2026-10-27 08:57:02.421885923 +0530
+@@ -65,6 +65,10 @@
+ import com.example.otgfastbootflasher.data.HistoryEntry
+ import com.example.otgfastbootflasher.data.HistoryStore
+ import com.example.otgfastbootflasher.data.ProfileStore
++import com.example.otgfastbootflasher.data.UpdateRepository
++import com.example.otgfastbootflasher.core.update.CurrentBuild
++import com.example.otgfastbootflasher.core.update.UpdateChecker
++import com.example.otgfastbootflasher.core.update.UpdateStatus
+ import com.example.otgfastbootflasher.firmware.FirmwareImporter
+ import com.example.otgfastbootflasher.firmware.ImportException
+ import com.example.otgfastbootflasher.usb.OpenResult
+@@ -204,6 +208,41 @@
+         prefs.edit().putBoolean("requireDeclaredSideloadDevice", value).apply()
+     }
+ 
++    // ------------------------------------------------------------------ app updates (GitHub release, see docs/UPDATES.md)
++    private val updateRepository = UpdateRepository()
++    var autoCheckUpdates by mutableStateOf(prefs.getBoolean("autoCheckUpdates", true)); private set
++    var updateStatus by mutableStateOf<UpdateStatus?>(null); private set
++    var updateChecking by mutableStateOf(false); private set
++    var updateMessage by mutableStateOf<String?>(null); private set
++
++    /** False for local builds: the repository name is injected only by GitHub Actions. */
++    val updatesConfigured: Boolean get() = UpdateChecker.isValidRepo(BuildConfig.UPDATE_REPO)
++
++    fun updateAutoCheck(value: Boolean) {
++        autoCheckUpdates = value
++        prefs.edit().putBoolean("autoCheckUpdates", value).apply()
++    }
++
++    /** One HTTPS request to GitHub, off the USB thread so it can never delay a flash. Silent on failure unless [manual]. */
++    fun checkForUpdates(manual: Boolean) {
++        val repo = BuildConfig.UPDATE_REPO
++        if (!UpdateChecker.isValidRepo(repo) || updateChecking) return
++        updateChecking = true
++        updateMessage = null
++        viewModelScope.launch(Dispatchers.IO) {
++            try {
++                val release = updateRepository.fetchLatest(repo)
++                val status = UpdateChecker.evaluate(CurrentBuild.parse(BuildConfig.VERSION_NAME), release, BuildConfig.DEBUG, repo)
++                postUi { updateStatus = status; updateChecking = false }
++            } catch (e: Exception) {
++                postUi {
++                    updateChecking = false
++                    if (manual) updateMessage = "Could not check for updates: ${e.message}"
++                }
++            }
++        }
++    }
++
+     // ------------------------------------------------------------------ plan draft and confirmations
+     var planKind by mutableStateOf(PlanKind.FLASH)
+     val flashRows = mutableStateListOf<FlashRow>()
+@@ -237,6 +276,7 @@
+         usb.start()
+         refreshUsb()
+         reloadProfiles()
++        if (autoCheckUpdates) checkForUpdates(manual = false)
+         viewModelScope.launch(Dispatchers.IO) {
+             val saved = historyStore.load()
+             importer.clearTemporaryFiles()
+diff -ruN a/app/src/main/kotlin/com/example/otgfastbootflasher/data/UpdateRepository.kt b/app/src/main/kotlin/com/example/otgfastbootflasher/data/UpdateRepository.kt
+--- a/app/src/main/kotlin/com/example/otgfastbootflasher/data/UpdateRepository.kt	1970-01-01 05:30:00.000000000 +0530
++++ b/app/src/main/kotlin/com/example/otgfastbootflasher/data/UpdateRepository.kt	2026-10-27 08:57:02.421554755 +0530
+@@ -0,0 +1,61 @@
++package com.example.otgfastbootflasher.data
++
++import com.example.otgfastbootflasher.core.update.JsonException
++import com.example.otgfastbootflasher.core.update.MiniJson
++import com.example.otgfastbootflasher.core.update.ReleaseInfo
++import com.example.otgfastbootflasher.core.update.ReleaseParser
++import com.example.otgfastbootflasher.core.update.UpdateChecker
++import java.io.ByteArrayOutputStream
++import java.io.IOException
++import java.io.InputStream
++import java.net.HttpURLConnection
++import java.net.URL
++
++class UpdateFetchException(message: String) : Exception(message)
++
++/**
++ * Reads the CI-published GitHub release for the configured repository. This is the ONLY network code in the app.
++ * It makes one HTTPS GET to api.github.com, sends no device information, no account and no token, follows no
++ * redirects, and reads at most [MiniJson.MAX_CHARS] characters. Downloading the APK is left to the browser.
++ */
++class UpdateRepository {
++    fun fetchLatest(repo: String): ReleaseInfo {
++        val conn = URL(UpdateChecker.releaseApiUrl(repo)).openConnection() as HttpURLConnection
++        try {
++            conn.requestMethod = "GET"
++            conn.connectTimeout = 10_000
++            conn.readTimeout = 15_000
++            conn.instanceFollowRedirects = false
++            conn.setRequestProperty("Accept", "application/vnd.github+json")
++            conn.setRequestProperty("User-Agent", "OtgFastbootFlasher-update-check")
++            val code = conn.responseCode
++            when {
++                code == 404 -> throw UpdateFetchException("GitHub found no published build for $repo. Either nothing has been published yet, or the repository is private (this app sends no login, so it can only read a public repository).")
++                code == 403 || code == 429 -> throw UpdateFetchException("GitHub refused the request (HTTP $code), probably a rate limit. Try again later.")
++                code !in 200..299 -> throw UpdateFetchException("GitHub answered HTTP $code.")
++            }
++            val text = conn.inputStream.use { readCapped(it) }
++            return try {
++                ReleaseParser.parse(text)
++            } catch (e: JsonException) {
++                throw UpdateFetchException("GitHub's answer could not be read: ${e.message}")
++            }
++        } catch (e: IOException) {
++            throw UpdateFetchException("No connection to GitHub (${e.message ?: e.javaClass.simpleName}).")
++        } finally {
++            conn.disconnect()
++        }
++    }
++
++    private fun readCapped(input: InputStream): String {
++        val out = ByteArrayOutputStream()
++        val buf = ByteArray(8192)
++        while (true) {
++            val n = input.read(buf)
++            if (n < 0) break
++            out.write(buf, 0, n)
++            if (out.size() > MiniJson.MAX_CHARS) throw UpdateFetchException("GitHub's answer was unexpectedly large and was ignored.")
++        }
++        return out.toString(Charsets.UTF_8.name())
++    }
++}
+diff -ruN a/app/src/main/kotlin/com/example/otgfastbootflasher/ui/DashboardScreen.kt b/app/src/main/kotlin/com/example/otgfastbootflasher/ui/DashboardScreen.kt
+--- a/app/src/main/kotlin/com/example/otgfastbootflasher/ui/DashboardScreen.kt	2026-10-27 08:57:02.417676091 +0530
++++ b/app/src/main/kotlin/com/example/otgfastbootflasher/ui/DashboardScreen.kt	2026-10-27 08:57:02.421704693 +0530
+@@ -21,6 +21,7 @@
+ fun DashboardScreen(vm: AppViewModel) {
+     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+         ScreenTitle("Dashboard")
++        UpdateBanner(vm)
+ 
+         SectionCard("USB connection") {
+             val connected = vm.linkKind != LinkKind.NONE
+diff -ruN a/app/src/main/kotlin/com/example/otgfastbootflasher/ui/SettingsScreen.kt b/app/src/main/kotlin/com/example/otgfastbootflasher/ui/SettingsScreen.kt
+--- a/app/src/main/kotlin/com/example/otgfastbootflasher/ui/SettingsScreen.kt	2026-10-27 08:57:02.417630413 +0530
++++ b/app/src/main/kotlin/com/example/otgfastbootflasher/ui/SettingsScreen.kt	2026-10-27 08:57:02.421785898 +0530
+@@ -58,7 +58,7 @@
+                 Switch(checked = vm.revealSerial, onCheckedChange = { vm.revealSerial = it })
+                 Text("Show full serial numbers on screen")
+             }
+-            Text("This app has no network permission. Device identifiers, firmware and logs never leave this tablet unless you save a file yourself.", style = MaterialTheme.typography.bodySmall)
++            Text("The app uses the network only to ask GitHub whether a newer version exists (see App updates). Device identifiers, firmware and logs never leave this tablet unless you save a file yourself.", style = MaterialTheme.typography.bodySmall)
+             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                 OutlinedButton(onClick = { exportLauncher.launch("otg-flasher-log.txt") }) { Text("Save redacted log as file") }
+                 OutlinedButton(onClick = { vm.clearConsole() }) { Text("Clear log") }
+@@ -82,6 +82,8 @@
+             Text("A profile marked 'verified' enables the actions it lists. This app cannot check that its evidence is true: only import profiles you have verified yourself against the phone's documentation.", style = MaterialTheme.typography.bodySmall)
+         }
+ 
++        UpdateCard(vm)
++
+         SectionCard("Storage") {
+             Text("Temporary firmware copies: ${formatBytes(tempBytes)}")
+             OutlinedButton(onClick = { vm.clearTemporaryFiles(); tempBytes = vm.temporaryBytes() }) { Text("Clear temporary files") }
+@@ -90,7 +92,7 @@
+         SectionCard("About") {
+             KeyValue("Application id", context.packageName)
+             KeyValue("Version", "${BuildConfig.VERSION_NAME} (not tested on real hardware)")
+-            Text("See THIRD_PARTY_NOTICES.md and KNOWN_LIMITATIONS.md in the source project. No profile is verified out of the box, so flashing and sideloading are disabled until you add one.", style = MaterialTheme.typography.bodySmall)
++            Text("See THIRD_PARTY_NOTICES.md and KNOWN_LIMITATIONS.md in the source project. The bundled OnePlus Nord 4 profile is verified on the owner's statement only; other phones need a profile you import.", style = MaterialTheme.typography.bodySmall)
+         }
+     }
+ }
+diff -ruN a/app/src/main/kotlin/com/example/otgfastbootflasher/ui/UpdateCard.kt b/app/src/main/kotlin/com/example/otgfastbootflasher/ui/UpdateCard.kt
+--- a/app/src/main/kotlin/com/example/otgfastbootflasher/ui/UpdateCard.kt	1970-01-01 05:30:00.000000000 +0530
++++ b/app/src/main/kotlin/com/example/otgfastbootflasher/ui/UpdateCard.kt	2026-10-27 08:57:02.421830962 +0530
+@@ -0,0 +1,77 @@
++package com.example.otgfastbootflasher.ui
++
++import android.content.ActivityNotFoundException
++import android.content.Intent
++import android.net.Uri
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Row
++import androidx.compose.material3.Button
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedButton
++import androidx.compose.material3.Switch
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.unit.dp
++import com.example.otgfastbootflasher.AppViewModel
++import com.example.otgfastbootflasher.BuildConfig
++import com.example.otgfastbootflasher.core.update.UpdateStatus
++
++/** Shown at the top of the Dashboard only when a newer build has been published. */
++@Composable
++fun UpdateBanner(vm: AppViewModel) {
++    val st = vm.updateStatus
++    if (st is UpdateStatus.Available && st.comparable) {
++        Notice("Update available: build ${st.build}${st.versionName?.let { " ($it)" } ?: ""}. Open Settings and diagnostics, then App updates.", Tone.WARN)
++    }
++}
++
++@Composable
++fun UpdateCard(vm: AppViewModel) {
++    val context = LocalContext.current
++    fun open(url: String) {
++        try {
++            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
++        } catch (e: ActivityNotFoundException) {
++            vm.errorMessage = "No app on this tablet can open $url"
++        }
++    }
++
++    SectionCard("App updates") {
++        KeyValue("Installed", BuildConfig.VERSION_NAME)
++        if (!vm.updatesConfigured) {
++            Notice("Update checks are off for this build: it was not built by GitHub Actions, so it does not know which repository to ask.", Tone.NEUTRAL)
++        } else {
++            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
++                Switch(checked = vm.autoCheckUpdates, onCheckedChange = { vm.updateAutoCheck(it) })
++                Text("Check for a new version when the app starts")
++            }
++            OutlinedButton(onClick = { vm.checkForUpdates(manual = true) }, enabled = !vm.updateChecking) {
++                Text(if (vm.updateChecking) "Checking..." else "Check for updates now")
++            }
++            vm.updateMessage?.let { Notice(it, Tone.BAD) }
++            when (val st = vm.updateStatus) {
++                null -> Unit
++                UpdateStatus.UpToDate -> StatusPill("UP TO DATE", Tone.OK)
++                is UpdateStatus.Problem -> Notice(st.message, Tone.BAD)
++                is UpdateStatus.Available -> {
++                    StatusPill("NEW BUILD AVAILABLE", Tone.WARN)
++                    KeyValue("Build", "${st.build}${st.versionName?.let { " ($it)" } ?: ""}")
++                    st.commit?.let { KeyValue("Commit", it) }
++                    KeyValue("File", st.asset.name)
++                    if (st.asset.size > 0L) KeyValue("Size", formatBytes(st.asset.size))
++                    st.sha256?.let { Text("SHA-256: $it", style = MaterialTheme.typography.bodySmall) }
++                    if (!st.comparable) Notice("This build has no build number (it was not made by GitHub), so the app cannot tell whether the published one is newer.", Tone.WARN)
++                    if (st.notes.isNotBlank()) Text(st.notes, style = MaterialTheme.typography.bodySmall)
++                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        Button(onClick = { open(st.asset.url) }) { Text("Download") }
++                        st.pageUrl?.let { page -> OutlinedButton(onClick = { open(page) }) { Text("Release page") } }
++                    }
++                    Text("The download opens in your browser. Android installs it only if it is signed with the same key as this app, then asks you to confirm.", style = MaterialTheme.typography.bodySmall)
++                }
++            }
++        }
++        Text("This is the only thing in the app that uses the network: one request to GitHub that sends no device, firmware or log data.", style = MaterialTheme.typography.bodySmall)
++    }
++}
+diff -ruN a/core/src/main/kotlin/com/example/otgfastbootflasher/core/operations/OperationEngine.kt b/core/src/main/kotlin/com/example/otgfastbootflasher/core/operations/OperationEngine.kt
+--- a/core/src/main/kotlin/com/example/otgfastbootflasher/core/operations/OperationEngine.kt	2026-10-27 08:57:02.419163173 +0530
++++ b/core/src/main/kotlin/com/example/otgfastbootflasher/core/operations/OperationEngine.kt	2026-10-27 08:57:02.422572736 +0530
+@@ -91,6 +91,13 @@
+             val outcomes = ArrayList<StepOutcome>()
+             var requiresReconnect = false
+             log?.add("Plan ${plan.id.take(8)} started: ${plan.steps.size} step(s), hash ${plan.hash.take(12)}")
++            plan.describe().forEach { log?.add("  $it") }
++            ctx.verified?.snapshot?.let { s ->
++                log?.add(
++                    "Device before the run: mode=${s.mode}, product=${s.product ?: "?"}, active slot=${s.currentSlot ?: "?"}, " +
++                        "bootloader unlocked=${s.unlocked ?: "?"}, max download=${s.maxDownloadSize?.let { "$it bytes" } ?: "?"}, profile=${ctx.profile?.id ?: "(none)"}",
++                )
++            }
+ 
+             if (!plan.isExecutable) {
+                 val msg = "The plan is invalid and was not run: ${plan.problems.joinToString("; ")}"
+@@ -119,6 +126,7 @@
+                 }
+                 listener.onStepStarted(index, step)
+                 listener.onCancellableChanged(index, true)
++                val stepStartedAt = config.clock()
+                 val outcome = try {
+                     runStep(index, step, ctx, cancel, listener)
+                 } catch (e: FastbootCancelledException) {
+@@ -130,7 +138,8 @@
+                 if (step is OperationStep.Reboot && outcome.status == StepStatus.SUCCEEDED) requiresReconnect = true
+                 outcomes += outcome
+                 listener.onStepFinished(index, outcome)
+-                log?.add("Step ${index + 1} (${step.canonical().substringBefore('|')}): ${outcome.status} - ${outcome.message}")
++                log?.add("Step ${index + 1} (${step.canonical().substringBefore('|')}): ${outcome.status} - ${outcome.message} [${config.clock() - stepStartedAt} ms]")
++                if (outcome.deviceMessages.isNotEmpty()) log?.add("  Device said: ${outcome.deviceMessages.joinToString(" | ")}")
+                 if (outcome.status != StepStatus.SUCCEEDED) stop = true
+             }
+             return finish(plan, outcomes, started, requiresReconnect)
+diff -ruN a/core/src/main/kotlin/com/example/otgfastbootflasher/core/update/MiniJson.kt b/core/src/main/kotlin/com/example/otgfastbootflasher/core/update/MiniJson.kt
+--- a/core/src/main/kotlin/com/example/otgfastbootflasher/core/update/MiniJson.kt	1970-01-01 05:30:00.000000000 +0530
++++ b/core/src/main/kotlin/com/example/otgfastbootflasher/core/update/MiniJson.kt	2026-10-27 08:57:02.422797948 +0530
+@@ -0,0 +1,131 @@
++package com.example.otgfastbootflasher.core.update
++
++class JsonException(message: String) : Exception(message)
++
++/**
++ * A small, strict JSON reader for the one document the updater reads (a GitHub release). It exists so that `core`
++ * stays free of third-party libraries. Objects become Map, arrays List, numbers Long or Double, plus String, Boolean, null.
++ * Input is capped in size and nesting depth so a hostile or broken response cannot exhaust memory or the stack.
++ */
++object MiniJson {
++    const val MAX_CHARS = 1_000_000
++    const val MAX_DEPTH = 32
++
++    fun parse(text: String): Any? {
++        if (text.length > MAX_CHARS) throw JsonException("JSON document is too large")
++        val p = Parser(text)
++        p.skipWs()
++        val v = p.value(0)
++        p.skipWs()
++        if (!p.atEnd()) throw JsonException("Unexpected data after the JSON value at ${p.pos}")
++        return v
++    }
++
++    private class Parser(val s: String) {
++        var pos = 0
++        fun atEnd() = pos >= s.length
++        fun skipWs() { while (pos < s.length && (s[pos] == ' ' || s[pos] == '\n' || s[pos] == '\r' || s[pos] == '\t')) pos++ }
++        private fun peek(): Char = if (pos < s.length) s[pos] else throw JsonException("Unexpected end of JSON")
++        private fun expect(c: Char) { if (peek() != c) throw JsonException("Expected '$c' at $pos"); pos++ }
++
++        fun value(depth: Int): Any? {
++            if (depth > MAX_DEPTH) throw JsonException("JSON is nested too deeply")
++            skipWs()
++            return when (val c = peek()) {
++                '{' -> obj(depth)
++                '[' -> arr(depth)
++                '"' -> str()
++                't' -> lit("true", true)
++                'f' -> lit("false", false)
++                'n' -> lit("null", null)
++                else -> if (c == '-' || c in '0'..'9') num() else throw JsonException("Unexpected '$c' at $pos")
++            }
++        }
++
++        private fun lit(word: String, v: Any?): Any? {
++            if (!s.startsWith(word, pos)) throw JsonException("Invalid literal at $pos")
++            pos += word.length
++            return v
++        }
++
++        private fun obj(depth: Int): Map<String, Any?> {
++            expect('{')
++            val m = LinkedHashMap<String, Any?>()
++            skipWs()
++            if (peek() == '}') { pos++; return m }
++            while (true) {
++                skipWs()
++                val k = str()
++                skipWs(); expect(':')
++                m[k] = value(depth + 1)
++                skipWs()
++                when (peek()) {
++                    ',' -> pos++
++                    '}' -> { pos++; return m }
++                    else -> throw JsonException("Expected ',' or '}' at $pos")
++                }
++            }
++        }
++
++        private fun arr(depth: Int): List<Any?> {
++            expect('[')
++            val l = ArrayList<Any?>()
++            skipWs()
++            if (peek() == ']') { pos++; return l }
++            while (true) {
++                l += value(depth + 1)
++                skipWs()
++                when (peek()) {
++                    ',' -> pos++
++                    ']' -> { pos++; return l }
++                    else -> throw JsonException("Expected ',' or ']' at $pos")
++                }
++            }
++        }
++
++        private fun str(): String {
++            expect('"')
++            val sb = StringBuilder()
++            while (true) {
++                if (pos >= s.length) throw JsonException("Unterminated string")
++                val c = s[pos++]
++                when {
++                    c == '"' -> return sb.toString()
++                    c == '\\' -> {
++                        if (pos >= s.length) throw JsonException("Unterminated escape")
++                        when (val e = s[pos++]) {
++                            '"' -> sb.append('"'); '\\' -> sb.append('\\'); '/' -> sb.append('/')
++                            'b' -> sb.append('\b'); 'f' -> sb.append('\u000C'); 'n' -> sb.append('\n')
++                            'r' -> sb.append('\r'); 't' -> sb.append('\t')
++                            'u' -> {
++                                if (pos + 4 > s.length) throw JsonException("Bad \\u escape")
++                                val hex = s.substring(pos, pos + 4)
++                                if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) throw JsonException("Bad \\u escape")
++                                sb.append(hex.toInt(16).toChar())
++                                pos += 4
++                            }
++                            else -> throw JsonException("Bad escape '\\$e'")
++                        }
++                    }
++                    c < ' ' -> throw JsonException("Control character in string at ${pos - 1}")
++                    else -> sb.append(c)
++                }
++            }
++        }
++
++        private fun num(): Any {
++            val start = pos
++            if (peek() == '-') pos++
++            while (pos < s.length && s[pos] in '0'..'9') pos++
++            var isDouble = false
++            if (pos < s.length && s[pos] == '.') { isDouble = true; pos++; while (pos < s.length && s[pos] in '0'..'9') pos++ }
++            if (pos < s.length && (s[pos] == 'e' || s[pos] == 'E')) {
++                isDouble = true; pos++
++                if (pos < s.length && (s[pos] == '+' || s[pos] == '-')) pos++
++                while (pos < s.length && s[pos] in '0'..'9') pos++
++            }
++            val t = s.substring(start, pos)
++            return try { if (isDouble) t.toDouble() else t.toLong() } catch (e: NumberFormatException) { throw JsonException("Bad number '$t'") }
++        }
++    }
++}
+diff -ruN a/core/src/main/kotlin/com/example/otgfastbootflasher/core/update/ReleaseInfo.kt b/core/src/main/kotlin/com/example/otgfastbootflasher/core/update/ReleaseInfo.kt
+--- a/core/src/main/kotlin/com/example/otgfastbootflasher/core/update/ReleaseInfo.kt	1970-01-01 05:30:00.000000000 +0530
++++ b/core/src/main/kotlin/com/example/otgfastbootflasher/core/update/ReleaseInfo.kt	2026-10-27 08:57:02.422828171 +0530
+@@ -0,0 +1,65 @@
++package com.example.otgfastbootflasher.core.update
++
++data class ReleaseAsset(val name: String, val url: String, val size: Long)
++
++/**
++ * The GitHub release the CI publishes on every push. Its body starts with machine-readable `key=value` lines
++ * (build, version, commit, sha256-debug, sha256-release), then a blank line, then human release notes.
++ */
++data class ReleaseInfo(
++    val tag: String,
++    val title: String?,
++    val body: String,
++    val pageUrl: String?,
++    val publishedAt: String?,
++    val assets: List<ReleaseAsset>,
++) {
++    val meta: Map<String, String> by lazy {
++        val m = LinkedHashMap<String, String>()
++        for (raw in body.lineSequence()) {
++            val line = raw.trim()
++            if (line.isEmpty()) break
++            val i = line.indexOf('=')
++            if (i <= 0 || !META_KEY.matches(line.substring(0, i))) break
++            m[line.substring(0, i)] = line.substring(i + 1).trim()
++        }
++        m
++    }
++    val build: Int? get() = meta["build"]?.toIntOrNull()
++    val versionName: String? get() = meta["version"]
++    val commit: String? get() = meta["commit"]
++
++    /** Human notes: everything after the machine-readable block. */
++    val notes: String get() {
++        val lines = body.lines()
++        val firstBlank = lines.indexOfFirst { it.isBlank() }
++        return if (firstBlank < 0) "" else lines.drop(firstBlank + 1).joinToString("\n").trim()
++    }
++
++    fun sha256For(debug: Boolean): String? = meta[if (debug) "sha256-debug" else "sha256-release"]?.lowercase()
++
++    companion object {
++        private val META_KEY = Regex("[a-z0-9][a-z0-9-]{0,31}")
++    }
++}
++
++object ReleaseParser {
++    fun parse(json: String): ReleaseInfo {
++        val root = MiniJson.parse(json) as? Map<*, *> ?: throw JsonException("The release document is not a JSON object")
++        val tag = root["tag_name"] as? String ?: throw JsonException("The release has no tag_name")
++        val assets = (root["assets"] as? List<*>).orEmpty().mapNotNull { a ->
++            val m = a as? Map<*, *> ?: return@mapNotNull null
++            val name = m["name"] as? String ?: return@mapNotNull null
++            val url = m["browser_download_url"] as? String ?: return@mapNotNull null
++            ReleaseAsset(name, url, (m["size"] as? Long) ?: 0L)
++        }
++        return ReleaseInfo(
++            tag = tag,
++            title = root["name"] as? String,
++            body = (root["body"] as? String).orEmpty().replace("\r\n", "\n"),
++            pageUrl = root["html_url"] as? String,
++            publishedAt = root["published_at"] as? String,
++            assets = assets,
++        )
++    }
++}
+diff -ruN a/core/src/main/kotlin/com/example/otgfastbootflasher/core/update/UpdateChecker.kt b/core/src/main/kotlin/com/example/otgfastbootflasher/core/update/UpdateChecker.kt
+--- a/core/src/main/kotlin/com/example/otgfastbootflasher/core/update/UpdateChecker.kt	1970-01-01 05:30:00.000000000 +0530
++++ b/core/src/main/kotlin/com/example/otgfastbootflasher/core/update/UpdateChecker.kt	2026-10-27 08:57:02.422839140 +0530
+@@ -0,0 +1,64 @@
++package com.example.otgfastbootflasher.core.update
++
++import java.net.URI
++
++/** The build this APK was made from. GitHub builds are named `<version>+b<run>.<sha>`; local builds have no suffix. */
++data class CurrentBuild(val versionName: String, val build: Int?, val sha: String?) {
++    companion object {
++        private val GITHUB_NAME = Regex("^(.+?)\\+b(\\d{1,9})\\.([0-9a-fA-F]{1,40}|local)$")
++        fun parse(versionName: String): CurrentBuild {
++            val m = GITHUB_NAME.matchEntire(versionName) ?: return CurrentBuild(versionName, null, null)
++            return CurrentBuild(m.groupValues[1], m.groupValues[2].toInt(), m.groupValues[3])
++        }
++    }
++}
++
++sealed class UpdateStatus {
++    data object UpToDate : UpdateStatus()
++    data class Available(
++        val build: Int,
++        val versionName: String?,
++        val commit: String?,
++        val asset: ReleaseAsset,
++        val sha256: String?,
++        val notes: String,
++        val pageUrl: String?,
++        /** False when this APK has no build number (built locally), so "newer" cannot be established. */
++        val comparable: Boolean,
++    ) : UpdateStatus()
++    data class Problem(val message: String) : UpdateStatus()
++}
++
++object UpdateChecker {
++    /** The fixed tag the CI publishes under. */
++    const val RELEASE_TAG = "builds"
++    private val REPO = Regex("[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}")
++
++    fun isValidRepo(repo: String) = REPO.matches(repo) && !repo.startsWith("/") && !repo.contains("..")
++
++    fun releaseApiUrl(repo: String): String {
++        require(isValidRepo(repo)) { "Invalid repository" }
++        return "https://api.github.com/repos/$repo/releases/tags/$RELEASE_TAG"
++    }
++
++    /** Only https downloads from github.com/<repo>/releases/download/ are ever offered. Never http, never another host. */
++    fun isTrustedDownload(url: String, repo: String): Boolean {
++        if (!isValidRepo(repo)) return false
++        val uri = try { URI(url) } catch (e: Exception) { return false }
++        if (uri.scheme != "https" || uri.userInfo != null || uri.port != -1) return false
++        if (uri.host != "github.com") return false
++        val path = uri.rawPath ?: return false
++        return path.startsWith("/$repo/releases/download/", ignoreCase = true) && !path.contains("..")
++    }
++
++    fun evaluate(current: CurrentBuild, release: ReleaseInfo, debugVariant: Boolean, repo: String): UpdateStatus {
++        val remote = release.build ?: return UpdateStatus.Problem("The release does not state a build number, so it cannot be compared.")
++        val suffix = if (debugVariant) "-debug.apk" else "-release.apk"
++        val asset = release.assets.firstOrNull { it.name.endsWith(suffix) }
++            ?: return UpdateStatus.Problem("Build $remote has no ${if (debugVariant) "debug" else "release"} APK attached.")
++        if (!isTrustedDownload(asset.url, repo)) return UpdateStatus.Problem("The download address is not an https GitHub release file of $repo, so it was not offered.")
++        val comparable = current.build != null
++        if (comparable && remote <= current.build!!) return UpdateStatus.UpToDate
++        return UpdateStatus.Available(remote, release.versionName, release.commit, asset, release.sha256For(debugVariant), release.notes, release.pageUrl, comparable)
++    }
++}
+diff -ruN a/core/src/test/kotlin/com/example/otgfastbootflasher/core/operations/OperationEngineSafetyTest.kt b/core/src/test/kotlin/com/example/otgfastbootflasher/core/operations/OperationEngineSafetyTest.kt
+--- a/core/src/test/kotlin/com/example/otgfastbootflasher/core/operations/OperationEngineSafetyTest.kt	2026-10-27 08:57:02.418558633 +0530
++++ b/core/src/test/kotlin/com/example/otgfastbootflasher/core/operations/OperationEngineSafetyTest.kt	2026-10-27 08:57:02.423260442 +0530
+@@ -204,6 +204,22 @@
+         assertEquals(report.outcomes.toString(), OverallStatus.SUCCEEDED, report.overall)
+     }
+ 
++    @Test fun theLogNamesThePartitionImageDeviceStateAndTimingOfEveryStep() {
++        val log = com.example.otgfastbootflasher.core.logging.OperationLog()
++        val device = nord4Device()
++        val rig = Fixtures.rig(device, log = log)
++        val p = nord4Profile()
++        val pkg = Fixtures.pkg()
++        val verified = Fixtures.verify(rig, p)
++        val plan = Fixtures.flashPlan(pkg)
++        rig.engine.execute(Fixtures.ctx(plan, p, verified, pkg, Fixtures.approvalsFor(plan, product = "pineapple")), noCancel())
++        val text = log.snapshot().joinToString("\n") { it.text }
++        assertTrue(text, text.contains("FLASH boot.img") && text.contains("-> partition 'boot'"))
++        assertTrue(text, text.contains("Device before the run: mode=FASTBOOT_BOOTLOADER, product=pineapple"))
++        assertTrue(text, text.contains("active slot=") && text.contains("bootloader unlocked="))
++        assertTrue(text, Regex("Step 1 \\(flash\\): SUCCEEDED .* \\[\\d+ ms\\]").containsMatchIn(text))
++    }
++
+     @Test fun nord4ReadOnlyDiagnosticsStillWork() {
+         val rig = Fixtures.rig(nord4Device())
+         val snap = rig.reader.read(1, includeAllVars = true)
+diff -ruN a/core/src/test/kotlin/com/example/otgfastbootflasher/core/update/UpdateTest.kt b/core/src/test/kotlin/com/example/otgfastbootflasher/core/update/UpdateTest.kt
+--- a/core/src/test/kotlin/com/example/otgfastbootflasher/core/update/UpdateTest.kt	1970-01-01 05:30:00.000000000 +0530
++++ b/core/src/test/kotlin/com/example/otgfastbootflasher/core/update/UpdateTest.kt	2026-10-27 08:57:02.423487939 +0530
+@@ -0,0 +1,133 @@
++package com.example.otgfastbootflasher.core.update
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertThrows
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class UpdateTest {
++    private val repo = "rehan/OtgFastbootFlasher"
++    private val base = "https://github.com/$repo/releases/download/builds"
++
++    private val releaseJson = """
++        {"url":"https://api.github.com/repos/rehan/OtgFastbootFlasher/releases/1","tag_name":"builds","name":"Build 61 (0.4.0)",
++         "html_url":"https://github.com/rehan/OtgFastbootFlasher/releases/tag/builds","published_at":"2026-10-27T03:00:00Z",
++         "body":"build=61\r\nversion=0.4.0\r\ncommit=abc1234\r\nsha256-debug=AAAA1111\r\nsha256-release=BBBB2222\r\n\r\n## What's new\r\nFixed the \"DATA\" reply \u00e9\r\n- more",
++         "assets":[
++           {"name":"otg-fastboot-flasher-0.4.0-b61-debug.apk","size":12345,"browser_download_url":"$base/otg-fastboot-flasher-0.4.0-b61-debug.apk"},
++           {"name":"otg-fastboot-flasher-0.4.0-b61-release.apk","size":10000,"browser_download_url":"$base/otg-fastboot-flasher-0.4.0-b61-release.apk"},
++           {"name":"SHA256SUMS.txt","size":300,"browser_download_url":"$base/SHA256SUMS.txt"}]}
++    """.trimIndent()
++
++    // ---- JSON
++    @Test fun jsonParsesNestedValuesEscapesAndNumbers() {
++        val v = MiniJson.parse("""{"a":[1,-2,3.5,1e2,true,false,null],"s":"q\"\\\/\n\u0041","o":{}}""") as Map<*, *>
++        assertEquals(listOf(1L, -2L, 3.5, 100.0, true, false, null), v["a"])
++        assertEquals("q\"\\/\nA", v["s"])
++        assertEquals(emptyMap<String, Any?>(), v["o"])
++    }
++
++    @Test fun jsonRejectsBrokenInputInsteadOfGuessing() {
++        for (bad in listOf("", "{", "{\"a\":}", "[1,]", "{\"a\":1}x", "\"abc", "{'a':1}", "[01x]", "\"\\q\"", "\"\\u12\"", "\"tab\there\"")) {
++            assertThrows(bad, JsonException::class.java) { MiniJson.parse(bad) }
++        }
++    }
++
++    @Test fun jsonLimitsDepthAndSize() {
++        assertThrows(JsonException::class.java) { MiniJson.parse("[".repeat(100) + "]".repeat(100)) }
++        assertThrows(JsonException::class.java) { MiniJson.parse("\"" + "a".repeat(MiniJson.MAX_CHARS) + "\"") }
++        assertTrue(MiniJson.parse("[".repeat(MiniJson.MAX_DEPTH) + "]".repeat(MiniJson.MAX_DEPTH)) is List<*>)
++    }
++
++    // ---- release parsing
++    @Test fun releaseIsParsedWithMetaNotesAndAssets() {
++        val r = ReleaseParser.parse(releaseJson)
++        assertEquals("builds", r.tag)
++        assertEquals(61, r.build)
++        assertEquals("0.4.0", r.versionName)
++        assertEquals("abc1234", r.commit)
++        assertEquals("aaaa1111", r.sha256For(debug = true))
++        assertEquals("bbbb2222", r.sha256For(debug = false))
++        assertEquals("## What's new\nFixed the \"DATA\" reply é\n- more", r.notes)
++        assertEquals(3, r.assets.size)
++    }
++
++    @Test fun releaseWithoutTagOrWithWrongShapeIsRejected() {
++        assertThrows(JsonException::class.java) { ReleaseParser.parse("[]") }
++        assertThrows(JsonException::class.java) { ReleaseParser.parse("""{"name":"x"}""") }
++    }
++
++    @Test fun bodyWithoutMetaHasNoBuild() {
++        val r = ReleaseParser.parse("""{"tag_name":"builds","body":"Just words\n\nmore"}""")
++        assertNull(r.build)
++        assertTrue(r.meta.isEmpty())
++    }
++
++    // ---- versions
++    @Test fun currentBuildIsReadFromTheGitHubVersionName() {
++        assertEquals(CurrentBuild("0.3.3", 58, "a1b2c3d"), CurrentBuild.parse("0.3.3+b58.a1b2c3d"))
++        assertEquals(CurrentBuild("0.3.3", 7, "local"), CurrentBuild.parse("0.3.3+b7.local"))
++        assertNull(CurrentBuild.parse("0.3.3").build)
++        assertNull(CurrentBuild.parse("0.3.3+bxx.abc").build)
++    }
++
++    @Test fun newerBuildIsOfferedAndSameOrOlderIsNot() {
++        val r = ReleaseParser.parse(releaseJson)
++        assertTrue(UpdateChecker.evaluate(CurrentBuild.parse("0.3.3+b60.abc1234"), r, true, repo) is UpdateStatus.Available)
++        assertEquals(UpdateStatus.UpToDate, UpdateChecker.evaluate(CurrentBuild.parse("0.4.0+b61.abc1234"), r, true, repo))
++        assertEquals(UpdateStatus.UpToDate, UpdateChecker.evaluate(CurrentBuild.parse("0.4.1+b70.abc1234"), r, true, repo))
++    }
++
++    @Test fun theApkMatchingTheInstalledVariantIsChosen() {
++        val r = ReleaseParser.parse(releaseJson)
++        val dbg = UpdateChecker.evaluate(CurrentBuild.parse("0.3.3+b1.a"), r, true, repo) as UpdateStatus.Available
++        val rel = UpdateChecker.evaluate(CurrentBuild.parse("0.3.3+b1.a"), r, false, repo) as UpdateStatus.Available
++        assertTrue(dbg.asset.name.endsWith("-debug.apk") && dbg.sha256 == "aaaa1111")
++        assertTrue(rel.asset.name.endsWith("-release.apk") && rel.sha256 == "bbbb2222")
++        assertTrue(dbg.comparable)
++    }
++
++    @Test fun aLocalBuildWithoutBuildNumberIsOfferedButMarkedNotComparable() {
++        val a = UpdateChecker.evaluate(CurrentBuild.parse("0.3.3"), ReleaseParser.parse(releaseJson), true, repo) as UpdateStatus.Available
++        assertFalse(a.comparable)
++    }
++
++    @Test fun missingAssetOrBuildNumberIsAProblemNotASilentUpToDate() {
++        val noDebug = ReleaseParser.parse(releaseJson.replace("-debug.apk", "-x.bin"))
++        assertTrue(UpdateChecker.evaluate(CurrentBuild.parse("0.3.3+b1.a"), noDebug, true, repo) is UpdateStatus.Problem)
++        val noBuild = ReleaseParser.parse(releaseJson.replace("build=61", "xbuild=61"))
++        assertTrue(UpdateChecker.evaluate(CurrentBuild.parse("0.3.3+b1.a"), noBuild, true, repo) is UpdateStatus.Problem)
++    }
++
++    // ---- URL policy
++    @Test fun onlyHttpsGithubReleaseFilesOfTheRepoAreTrusted() {
++        assertTrue(UpdateChecker.isTrustedDownload("$base/a.apk", repo))
++        assertTrue(UpdateChecker.isTrustedDownload("https://github.com/REHAN/otgfastbootflasher/releases/download/builds/a.apk", repo))
++        for (bad in listOf(
++            "http://github.com/$repo/releases/download/builds/a.apk",
++            "https://github.com.evil.com/$repo/releases/download/builds/a.apk",
++            "https://github.com@evil.com/$repo/releases/download/builds/a.apk",
++            "https://evil.com/$repo/releases/download/builds/a.apk",
++            "https://github.com:8443/$repo/releases/download/builds/a.apk",
++            "https://github.com/other/repo/releases/download/builds/a.apk",
++            "https://github.com/$repo/raw/main/a.apk",
++            "https://github.com/$repo/releases/download/../../../evil/x.apk",
++            "ftp://github.com/$repo/releases/download/builds/a.apk",
++            "not a url",
++        )) assertFalse(bad, UpdateChecker.isTrustedDownload(bad, repo))
++    }
++
++    @Test fun aTamperedAssetUrlIsNeverOffered() {
++        val bad = ReleaseParser.parse(releaseJson.replace("$base/otg-fastboot-flasher-0.4.0-b61-debug.apk", "https://evil.example/x.apk"))
++        assertTrue(UpdateChecker.evaluate(CurrentBuild.parse("0.3.3+b1.a"), bad, true, repo) is UpdateStatus.Problem)
++    }
++
++    @Test fun repositoryNamesAreValidatedBeforeBuildingAnyAddress() {
++        assertTrue(UpdateChecker.isValidRepo("rehan/OtgFastbootFlasher"))
++        for (bad in listOf("", "rehan", "a/b/c", "/x/y", "a b/c", "a/b?x=1", "../x", "a/..", "a#b/c")) assertFalse(bad, UpdateChecker.isValidRepo(bad))
++        assertEquals("https://api.github.com/repos/rehan/OtgFastbootFlasher/releases/tags/builds", UpdateChecker.releaseApiUrl(repo))
++        assertThrows(IllegalArgumentException::class.java) { UpdateChecker.releaseApiUrl("a/../b") }
++    }
++}
+diff -ruN a/docs/SAFETY_ARCHITECTURE.md b/docs/SAFETY_ARCHITECTURE.md
+--- a/docs/SAFETY_ARCHITECTURE.md	2026-10-27 08:57:02.418313714 +0530
++++ b/docs/SAFETY_ARCHITECTURE.md	2026-10-27 08:57:02.423554934 +0530
+@@ -28,7 +28,7 @@
+    `DONEDONE` (in recovery sideload). A drop after the command was sent is `UNCONFIRMED`.
+ 9. **Cancellation.** Possible only before the destructive command is sent (or before all sideload blocks are committed);
+    the UI disables Cancel afterwards.
+-10. **No exfiltration.** No INTERNET permission; redacted, in-memory logs.
++10. **No exfiltration.** The only network use is the update check (one HTTPS GET to api.github.com that sends no device, firmware or log data; see docs/UPDATES.md); logs are redacted and in memory.
+ 
+ ## Threat model
+ These controls prevent *accidental* misuse and UI bugs. They are not a sandbox against hostile code running inside the app
+diff -ruN a/docs/UPDATES.md b/docs/UPDATES.md
+--- a/docs/UPDATES.md	1970-01-01 05:30:00.000000000 +0530
++++ b/docs/UPDATES.md	2026-10-27 08:57:02.423582603 +0530
+@@ -0,0 +1,26 @@
++# In-app updates
++
++The app can tell you when a newer build has been pushed to GitHub (Settings and diagnostics, App updates, and a banner on
++the Dashboard).
++
++## How it works
++1. Every push to the default branch runs the build workflow. After the debug and release APKs are built, the `publish`
++   job replaces one GitHub release, tagged `builds`, with this build: both APKs, `SHA256SUMS.txt`, and notes that start
++   with machine-readable lines (`build=`, `version=`, `commit=`, `sha256-debug=`, `sha256-release=`) followed by the
++   commit message.
++2. The app makes one HTTPS GET to `https://api.github.com/repos/<owner>/<repo>/releases/tags/builds`. The repository
++   name is injected at build time from `GITHUB_REPOSITORY`; a local build has none, so its update checks are off
++   (or pass `-Potg.updateRepo=owner/name`).
++3. It compares the published build number with its own (the `b<run>` part of the version shown on the About screen). A
++   higher number is offered. The APK that matches the installed variant (debug or release) is chosen.
++4. **Download** opens the APK address in the browser. The app does not install anything itself.
++
++## What it does not do, and limits
++- It never sends a device identifier, firmware, log, account or token. It follows no redirects, reads at most 1 MB, and only
++  offers `https://github.com/<repo>/releases/download/...` addresses.
++- **The repository must be public.** The app sends no login, so GitHub answers 404 for a private repository.
++- Android installs an update only if it is signed with the same key as the installed app (your persistent key from
++  `docs/CI_SIGNING.md`). An APK built with GitHub's temporary key cannot update one signed with yours.
++- The first version that contains the updater has to be installed by hand once.
++- Only the default branch publishes, and each publish replaces the previous release, so old builds are not kept there.
++- It cannot tell whether a build is good. A build that passed CI can still be wrong; read the notes first.
+diff -ruN a/version.properties b/version.properties
+--- a/version.properties	2026-10-27 08:57:02.419660567 +0530
++++ b/version.properties	2026-10-27 08:57:02.423871543 +0530
+@@ -1,11 +1,11 @@
+ # THE one place to change the app version. Everything else follows automatically:
+ #   the APK's versionName/versionCode, the About screen in the app, and the file shown in Android's app info.
+ #
+-# versionName : what people read, e.g. 0.3.3
++# versionName : what people read, e.g. 0.4.0
+ # versionCode : a whole number that must only ever go UP. Android refuses to install an APK whose versionCode is lower
+ #               than the installed one. Raise it by 1 with every release you install.
+ #
+-# GitHub builds append the build number and commit automatically (for example 0.3.3+b61.a1b2c3d), so two builds
++# GitHub builds append the build number and commit automatically (for example 0.4.0+b61.a1b2c3d), so two builds
+ # with the same versionName can still be told apart on the About screen.
+-versionName=0.3.3
+-versionCode=8
++versionName=0.4.0
++versionCode=9

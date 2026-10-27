@@ -91,6 +91,13 @@ class OperationEngine(
             val outcomes = ArrayList<StepOutcome>()
             var requiresReconnect = false
             log?.add("Plan ${plan.id.take(8)} started: ${plan.steps.size} step(s), hash ${plan.hash.take(12)}")
+            plan.describe().forEach { log?.add("  $it") }
+            ctx.verified?.snapshot?.let { s ->
+                log?.add(
+                    "Device before the run: mode=${s.mode}, product=${s.product ?: "?"}, active slot=${s.currentSlot ?: "?"}, " +
+                        "bootloader unlocked=${s.unlocked ?: "?"}, max download=${s.maxDownloadSize?.let { "$it bytes" } ?: "?"}, profile=${ctx.profile?.id ?: "(none)"}",
+                )
+            }
 
             if (!plan.isExecutable) {
                 val msg = "The plan is invalid and was not run: ${plan.problems.joinToString("; ")}"
@@ -119,6 +126,7 @@ class OperationEngine(
                 }
                 listener.onStepStarted(index, step)
                 listener.onCancellableChanged(index, true)
+                val stepStartedAt = config.clock()
                 val outcome = try {
                     runStep(index, step, ctx, cancel, listener)
                 } catch (e: FastbootCancelledException) {
@@ -130,7 +138,8 @@ class OperationEngine(
                 if (step is OperationStep.Reboot && outcome.status == StepStatus.SUCCEEDED) requiresReconnect = true
                 outcomes += outcome
                 listener.onStepFinished(index, outcome)
-                log?.add("Step ${index + 1} (${step.canonical().substringBefore('|')}): ${outcome.status} - ${outcome.message}")
+                log?.add("Step ${index + 1} (${step.canonical().substringBefore('|')}): ${outcome.status} - ${outcome.message} [${config.clock() - stepStartedAt} ms]")
+                if (outcome.deviceMessages.isNotEmpty()) log?.add("  Device said: ${outcome.deviceMessages.joinToString(" | ")}")
                 if (outcome.status != StepStatus.SUCCEEDED) stop = true
             }
             return finish(plan, outcomes, started, requiresReconnect)

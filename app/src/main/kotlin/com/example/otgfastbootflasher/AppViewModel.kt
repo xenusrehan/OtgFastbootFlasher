@@ -65,6 +65,10 @@ import com.example.otgfastbootflasher.data.AdbKeyStore
 import com.example.otgfastbootflasher.data.HistoryEntry
 import com.example.otgfastbootflasher.data.HistoryStore
 import com.example.otgfastbootflasher.data.ProfileStore
+import com.example.otgfastbootflasher.data.UpdateRepository
+import com.example.otgfastbootflasher.core.update.CurrentBuild
+import com.example.otgfastbootflasher.core.update.UpdateChecker
+import com.example.otgfastbootflasher.core.update.UpdateStatus
 import com.example.otgfastbootflasher.firmware.FirmwareImporter
 import com.example.otgfastbootflasher.firmware.ImportException
 import com.example.otgfastbootflasher.usb.OpenResult
@@ -204,6 +208,41 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean("requireDeclaredSideloadDevice", value).apply()
     }
 
+    // ------------------------------------------------------------------ app updates (GitHub release, see docs/UPDATES.md)
+    private val updateRepository = UpdateRepository()
+    var autoCheckUpdates by mutableStateOf(prefs.getBoolean("autoCheckUpdates", true)); private set
+    var updateStatus by mutableStateOf<UpdateStatus?>(null); private set
+    var updateChecking by mutableStateOf(false); private set
+    var updateMessage by mutableStateOf<String?>(null); private set
+
+    /** False for local builds: the repository name is injected only by GitHub Actions. */
+    val updatesConfigured: Boolean get() = UpdateChecker.isValidRepo(BuildConfig.UPDATE_REPO)
+
+    fun updateAutoCheck(value: Boolean) {
+        autoCheckUpdates = value
+        prefs.edit().putBoolean("autoCheckUpdates", value).apply()
+    }
+
+    /** One HTTPS request to GitHub, off the USB thread so it can never delay a flash. Silent on failure unless [manual]. */
+    fun checkForUpdates(manual: Boolean) {
+        val repo = BuildConfig.UPDATE_REPO
+        if (!UpdateChecker.isValidRepo(repo) || updateChecking) return
+        updateChecking = true
+        updateMessage = null
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val release = updateRepository.fetchLatest(repo)
+                val status = UpdateChecker.evaluate(CurrentBuild.parse(BuildConfig.VERSION_NAME), release, BuildConfig.DEBUG, repo)
+                postUi { updateStatus = status; updateChecking = false }
+            } catch (e: Exception) {
+                postUi {
+                    updateChecking = false
+                    if (manual) updateMessage = "Could not check for updates: ${e.message}"
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ plan draft and confirmations
     var planKind by mutableStateOf(PlanKind.FLASH)
     val flashRows = mutableStateListOf<FlashRow>()
@@ -237,6 +276,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         usb.start()
         refreshUsb()
         reloadProfiles()
+        if (autoCheckUpdates) checkForUpdates(manual = false)
         viewModelScope.launch(Dispatchers.IO) {
             val saved = historyStore.load()
             importer.clearTemporaryFiles()

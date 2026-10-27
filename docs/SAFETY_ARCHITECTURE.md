@@ -28,7 +28,7 @@ The rules live in code paths the UI cannot skip, not in dialogs.
    `DONEDONE` (in recovery sideload). A drop after the command was sent is `UNCONFIRMED`.
 9. **Cancellation.** Possible only before the destructive command is sent (or before all sideload blocks are committed);
    the UI disables Cancel afterwards.
-10. **No exfiltration.** No INTERNET permission; redacted, in-memory logs.
+10. **No exfiltration.** The only network use is the update check (one HTTPS GET to api.github.com that sends no device, firmware or log data; see docs/UPDATES.md); logs are redacted and in memory.
 
 ## Threat model
 These controls prevent *accidental* misuse and UI bugs. They are not a sandbox against hostile code running inside the app
