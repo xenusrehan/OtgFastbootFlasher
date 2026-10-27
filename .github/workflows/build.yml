@@ -268,11 +268,11 @@ jobs:
           RUN="$GITHUB_RUN_NUMBER"
           SHORT="${GITHUB_SHA:0:7}"
           mkdir -p out
-          rel="$(ls dl/otg-fastboot-flasher-release/*.apk | head -1)"
+          rel="$(ls "dl/App Release ${VERSION}/"*.apk | head -1)"
           cp "$rel" "out/otg-fastboot-flasher-${VERSION}-b${RUN}-release.apk"
           dbg=""
-          if ls dl/otg-fastboot-flasher-debug/*.apk > /dev/null 2>&1; then
-            dbg="$(ls dl/otg-fastboot-flasher-debug/*.apk | head -1)"
+          if ls "dl/Debug App Release ${VERSION}/"*.apk > /dev/null 2>&1; then
+            dbg="$(ls "dl/Debug App Release ${VERSION}/"*.apk | head -1)"
             cp "$dbg" "out/otg-fastboot-flasher-${VERSION}-b${RUN}-debug.apk"
           else
             echo "::warning title=No debug APK in the release::The debug job used the temporary key, so only the release APK is published."
