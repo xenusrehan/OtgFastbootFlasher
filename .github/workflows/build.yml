@@ -86,19 +86,19 @@ jobs:
           fi
           ./gradlew "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/build.log"
       - name: Rename debug APK with version
-      shell: bash
-      run: |
-        set -euo pipefail
-        VERSION="$(sed -n 's/^versionName=//p' version.properties | head -n 1)"
-        [[ -n "$VERSION" ]] || { echo "::error::versionName missing"; exit 1; }
-        SOURCE="app/build/outputs/apk/debug/app-debug.apk"
-        TARGET="app/build/outputs/apk/debug/app-debug-${VERSION}.apk"
-        [[ -f "$SOURCE" ]] || { echo "::error::Debug APK not found: $SOURCE"; exit 1; }
-        [[ ! -e "$TARGET" ]] || { echo "::error::Target already exists: $TARGET"; exit 1; }
-        mv "$SOURCE" "$TARGET"
-        echo "Renamed debug APK to $TARGET"
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^versionName=//p' version.properties | head -n 1)"
+          [[ -n "$VERSION" ]] || { echo "::error::versionName missing"; exit 1; }
+          SOURCE="app/build/outputs/apk/debug/app-debug.apk"
+          TARGET="app/build/outputs/apk/debug/app-debug-${VERSION}.apk"
+          [[ -f "$SOURCE" ]] || { echo "::error::Debug APK not found: $SOURCE"; exit 1; }
+          [[ ! -e "$TARGET" ]] || { echo "::error::Target already exists: $TARGET"; exit 1; }
+          mv "$SOURCE" "$TARGET"
+          echo "Renamed debug APK to $TARGET"
 
-    - name: Checksums and signing certificate
+      - name: Checksums and signing certificate
         run: |
           cd app/build/outputs/apk/debug
           sha256sum *.apk | tee SHA256SUMS.txt
@@ -204,19 +204,19 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :app:assembleRelease --stacktrace 2>&1 | tee "$RUNNER_TEMP/build.log"
       - name: Rename release APK with version
-      shell: bash
-      run: |
-        set -euo pipefail
-        VERSION="$(sed -n 's/^versionName=//p' version.properties | head -n 1)"
-        [[ -n "$VERSION" ]] || { echo "::error::versionName missing"; exit 1; }
-        SOURCE="app/build/outputs/apk/release/app-release.apk"
-        TARGET="app/build/outputs/apk/release/app-release-${VERSION}.apk"
-        [[ -f "$SOURCE" ]] || { echo "::error::Release APK not found: $SOURCE"; exit 1; }
-        [[ ! -e "$TARGET" ]] || { echo "::error::Target already exists: $TARGET"; exit 1; }
-        mv "$SOURCE" "$TARGET"
-        echo "Renamed release APK to $TARGET"
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^versionName=//p' version.properties | head -n 1)"
+          [[ -n "$VERSION" ]] || { echo "::error::versionName missing"; exit 1; }
+          SOURCE="app/build/outputs/apk/release/app-release.apk"
+          TARGET="app/build/outputs/apk/release/app-release-${VERSION}.apk"
+          [[ -f "$SOURCE" ]] || { echo "::error::Release APK not found: $SOURCE"; exit 1; }
+          [[ ! -e "$TARGET" ]] || { echo "::error::Target already exists: $TARGET"; exit 1; }
+          mv "$SOURCE" "$TARGET"
+          echo "Renamed release APK to $TARGET"
 
-    - name: Verify the APK is signed, and print checksums
+      - name: Verify the APK is signed, and print checksums
         run: |
           cd app/build/outputs/apk/release
           ls -l *.apk
