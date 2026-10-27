@@ -28,9 +28,11 @@ import androidx.compose.ui.unit.dp
 import com.example.otgfastbootflasher.AppViewModel
 import com.example.otgfastbootflasher.LinkKind
 import com.example.otgfastbootflasher.PlanKind
+import com.example.otgfastbootflasher.core.device.DeviceMode
 import com.example.otgfastbootflasher.core.operations.OperationPlan
 import com.example.otgfastbootflasher.core.operations.OperationStep
 import com.example.otgfastbootflasher.core.operations.RebootTarget
+import com.example.otgfastbootflasher.core.operations.RestorePhase
 import com.example.otgfastbootflasher.core.safety.SafetyDecision
 
 @Composable
@@ -49,6 +51,7 @@ fun PlanScreen(vm: AppViewModel, onOpenConsole: () -> Unit) {
 
         when (vm.planKind) {
             PlanKind.FLASH -> FlashEditor(vm)
+            PlanKind.RESTORE -> RestoreEditor(vm)
             PlanKind.ERASE -> SectionCard("Erase a partition") {
                 Text("Disabled unless the device profile lists the partition on its erase allowlist. Critical partitions (boot chain, user data, calibration) need an explicit permit in the profile.", style = MaterialTheme.typography.bodySmall)
                 val allowed = vm.selectedProfile?.eraseAllowlist?.sorted().orEmpty()
@@ -97,7 +100,7 @@ fun PlanScreen(vm: AppViewModel, onOpenConsole: () -> Unit) {
             plan.describe().forEach { Text(it) }
             plan.problems.forEach { Notice(it, Tone.BAD) }
             val snap = vm.snapshot
-            if (snap != null) Text("Target as reported now: product '${snap.product ?: "?"}', serial ${vm.displaySerial(snap.serial)}", style = MaterialTheme.typography.bodySmall)
+            if (snap != null) Text("Target as reported now: mode ${snap.mode}, product '${snap.product ?: "?"}', slot '${snap.currentSlot ?: "?"}', serial ${vm.displaySerial(snap.serial)}", style = MaterialTheme.typography.bodySmall)
         }
 
         if (destructive) ConfirmationBox(vm, plan)
@@ -131,7 +134,7 @@ fun PlanScreen(vm: AppViewModel, onOpenConsole: () -> Unit) {
                 title = { Text(if (destructive) "Run this destructive plan?" else "Run this plan?") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Device: product '${snap?.product ?: "?"}', serial ${vm.displaySerial(snap?.serial)}")
+                        Text("Device: product '${snap?.product ?: "?"}', slot '${snap?.currentSlot ?: "?"}', serial ${vm.displaySerial(snap?.serial)}")
                         Text("Profile: ${vm.selectedProfile?.marketingName ?: "none"}")
                         plan.describe().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                         if (destructive) Text("Do not unplug the cable or leave this app while it runs. The safety policy may still refuse a step; if so, nothing is sent for it.", style = MaterialTheme.typography.bodySmall)
@@ -148,10 +151,110 @@ fun PlanScreen(vm: AppViewModel, onOpenConsole: () -> Unit) {
 
 private fun kindLabel(k: PlanKind) = when (k) {
     PlanKind.FLASH -> "Flash"
+    PlanKind.RESTORE -> "Stock Restore"
     PlanKind.ERASE -> "Erase"
     PlanKind.UNLOCK -> "Unlock"
     PlanKind.SLOT -> "Slot"
     PlanKind.REBOOT -> "Reboot"
+}
+
+@Composable
+private fun RestoreEditor(vm: AppViewModel) {
+    SectionCard("Two-phase Stock ROM Restore (current slot only)") {
+        val pkg = vm.firmware
+        if (pkg == null) {
+            Text("Select a firmware ZIP (with payload.bin) or folder on the Firmware screen first.")
+            return@SectionCard
+        }
+        val snap = vm.snapshot
+        val bundle = vm.currentRestoreBundle()
+        Text(
+            "Restores stock partitions onto the phone's current active slot only ('${snap?.currentSlot ?: "?"}'), " +
+                "extracting one partition image at a time on demand to keep storage use low. Critical bootloader and modem " +
+                "partitions are skipped by default.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+
+        if (bundle == null) {
+            Notice("No restore plan available.", Tone.WARN)
+            return@SectionCard
+        }
+
+        bundle.blockingProblems.forEach { Notice(it, Tone.BAD) }
+
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = vm.restorePhase == RestorePhase.BOOTLOADER_PHYSICAL,
+                onClick = { vm.selectRestorePhase(RestorePhase.BOOTLOADER_PHYSICAL) },
+                label = { Text("Phase 1: Boot & AVB (${bundle.bootItems.size}) -> FastbootD") },
+            )
+            FilterChip(
+                selected = vm.restorePhase == RestorePhase.FASTBOOTD_LOGICAL,
+                onClick = { vm.selectRestorePhase(RestorePhase.FASTBOOTD_LOGICAL) },
+                label = { Text("Phase 2: FastbootD Logical (${bundle.logicalItems.size})") },
+            )
+        }
+
+        when (vm.restorePhase) {
+            RestorePhase.BOOTLOADER_PHYSICAL -> {
+                Notice(
+                    "Phase 1 runs in Bootloader Fastboot (or FastbootD). It flashes the stock physical boot, AVB, and recovery " +
+                        "partitions to slot '${bundle.activeSlot ?: "?"}' and reboots the phone into stock FastbootD.",
+                    Tone.NEUTRAL,
+                )
+                bundle.bootItems.forEach { item ->
+                    Text("• ${item.image.name} (${formatBytes(item.image.size)}) -> ${item.targetPartition}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            RestorePhase.FASTBOOTD_LOGICAL -> {
+                if (snap != null && snap.mode != DeviceMode.FASTBOOTD) {
+                    Notice(
+                        "Phone is currently in ${snap.mode}, not FastbootD. Run Phase 1 (or reboot to FastbootD) and reconnect before running Phase 2.",
+                        Tone.WARN,
+                    )
+                } else {
+                    Notice(
+                        "Phase 2 runs in userspace FastbootD. It deletes old logical partitions on slot '${bundle.activeSlot ?: "?"}', " +
+                            "recreates each one at its exact stock byte size in 'super', and flashes each partition one at a time.",
+                        Tone.NEUTRAL,
+                    )
+                }
+                bundle.logicalItems.forEach { item ->
+                    Text("• ${item.image.name} (${formatBytes(item.image.size)}) -> ${item.targetPartition}", style = MaterialTheme.typography.bodySmall)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Switch(checked = vm.restoreRebootAfterPhase2, onCheckedChange = { vm.restoreRebootAfterPhase2 = it })
+                    Text("Reboot after Phase 2 finishes")
+                }
+                if (vm.restoreRebootAfterPhase2) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = vm.restorePhase2RebootTarget == RebootTarget.RECOVERY,
+                            onClick = { vm.restorePhase2RebootTarget = RebootTarget.RECOVERY },
+                            label = { Text("Reboot to Recovery (to Format Data)") },
+                        )
+                        FilterChip(
+                            selected = vm.restorePhase2RebootTarget == RebootTarget.NORMAL,
+                            onClick = { vm.restorePhase2RebootTarget = RebootTarget.NORMAL },
+                            label = { Text("Reboot to System") },
+                        )
+                    }
+                    Text(
+                        "When returning from a custom ROM (such as Axion OS) to stock OxygenOS, boot into Recovery after Phase 2 and format data so stock Android can mount /data.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+
+        if (bundle.skippedImages.isNotEmpty()) {
+            Text(
+                "Skipped automatically (${bundle.skippedImages.size} firmware/critical partition(s), never extracted): " +
+                    bundle.skippedImages.joinToString(", ") { it.basePartition },
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
 }
 
 @Composable
@@ -163,6 +266,13 @@ private fun FlashEditor(vm: AppViewModel) {
             return@SectionCard
         }
         Text("Nothing is selected by default. Choose each image and type the partition it should go to. A file name does not decide the partition: boot.img is not automatically right for any device.", style = MaterialTheme.typography.bodySmall)
+        val slot = vm.snapshot?.currentSlot?.trim()?.lowercase()?.removePrefix("slot")?.removePrefix("_")?.removePrefix("-")
+        if (slot == "a" || slot == "b") {
+            Notice("Active slot '$slot' detected from the phone: slotted partition names automatically target '_$slot'.", Tone.NEUTRAL)
+            OutlinedButton(onClick = { vm.applyActiveSlotToFlashRows() }) {
+                Text("Re-apply active slot (_$slot) to partition names")
+            }
+        }
         vm.flashRows.forEach { row ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Checkbox(checked = row.include, onCheckedChange = { row.include = it })
@@ -187,12 +297,17 @@ private fun FlashEditor(vm: AppViewModel) {
 private fun ConfirmationBox(vm: AppViewModel, plan: OperationPlan) {
     SectionCard("Confirmations") {
         val snap = vm.snapshot
-        if (plan.steps.any { it is OperationStep.Flash }) {
-            val parts = plan.steps.filterIsInstance<OperationStep.Flash>().joinToString(", ") { "${it.imageName} -> ${it.partition}" }
+        if (plan.touchedFlashPartitions.isNotEmpty()) {
+            val flashPairs = plan.steps.filterIsInstance<OperationStep.Flash>().map { "${it.imageName} -> ${it.partition}" }
+            val summary = if (flashPairs.isNotEmpty()) {
+                flashPairs.joinToString(", ")
+            } else {
+                plan.touchedFlashPartitions.sorted().joinToString(", ")
+            }
             LabeledCheck(
                 checked = vm.manualConfirmActive(plan),
                 enabled = snap?.product != null,
-                label = "I confirm the target phone reports product '${snap?.product ?: "?"}' and these image-to-partition mappings are intended: $parts",
+                label = "I confirm the target phone reports product '${snap?.product ?: "?"}' and these target partitions/mappings are intended: $summary",
             ) { vm.setManualConfirm(it, plan) }
         }
         if (plan.steps.any { it is OperationStep.Erase }) {
@@ -219,7 +334,7 @@ private fun LabeledCheck(checked: Boolean, enabled: Boolean, label: String, onCh
 
 private fun confirmationsReady(vm: AppViewModel, plan: OperationPlan): Boolean {
     var ok = true
-    if (plan.steps.any { it is OperationStep.Flash }) ok = ok && vm.manualConfirmActive(plan)
+    if (plan.touchedFlashPartitions.isNotEmpty()) ok = ok && vm.manualConfirmActive(plan)
     if (plan.steps.any { it is OperationStep.Erase }) ok = ok && vm.eraseConfirmActive(plan)
     if (plan.steps.any { it is OperationStep.Unlock }) ok = ok && vm.backupConfirmed && vm.unlockDeviceConfirmActive()
     return ok

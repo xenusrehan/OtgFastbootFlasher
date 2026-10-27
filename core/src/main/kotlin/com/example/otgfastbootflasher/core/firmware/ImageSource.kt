@@ -39,3 +39,48 @@ class ZipEntryImageSource(private val zip: File, private val entryName: String, 
         }
     }
 }
+
+/**
+ * On-demand image source backed by an Android OTA `payload.bin` file.
+ *
+ * At most ONE partition image is extracted into [stagingDirectory] at any time. Before extracting [partitionName], any
+ * previously staged `.img` file for another partition in [stagingDirectory] is deleted. Consecutive reads of the same
+ * partition (pre-flash SHA-256 verification, sparse planning, and USB transfer) reuse the staged file, and
+ * [evictStaged] removes it immediately after the step completes.
+ */
+class PayloadPartitionImageSource(
+    private val payloadFile: File,
+    val partitionName: String,
+    override val size: Long,
+    private val stagingDirectory: File,
+    private val expectedSha256: String? = null,
+    override val name: String = "$partitionName.img",
+) : ImageSource {
+    @Synchronized
+    override fun open(): InputStream {
+        if (!stagingDirectory.exists() && !stagingDirectory.mkdirs()) {
+            throw java.io.IOException("Cannot create payload staging directory")
+        }
+        val target = File(stagingDirectory, "$partitionName.img")
+        stagingDirectory.listFiles()?.forEach { existing ->
+            if (existing.isFile && existing.name.endsWith(".img") && existing.name != target.name) {
+                existing.delete()
+            }
+        }
+        if (!target.isFile || target.length() != size) {
+            val extracted = PayloadBinExtractor.extractPartition(payloadFile, partitionName, target)
+            if (expectedSha256 != null && !extracted.sha256.equals(expectedSha256, ignoreCase = true)) {
+                target.delete()
+                throw java.io.IOException("Extracted partition $partitionName SHA-256 differs from payload manifest")
+            }
+        }
+        return FileInputStream(target)
+    }
+
+    /** Deletes the staged `.img` file for this partition once the flash step finishes. */
+    @Synchronized
+    fun evictStaged() {
+        val target = File(stagingDirectory, "$partitionName.img")
+        if (target.exists()) target.delete()
+    }
+}

@@ -13,9 +13,9 @@ import com.example.otgfastbootflasher.core.operations.OperationStep
  * The single gatekeeper for destructive operations.
  *
  * [com.example.otgfastbootflasher.core.operations.OperationEngine] calls [evaluate] immediately before sending each
- * flash / erase / unlock / set-active command, using a device reading taken just beforehand. The policy is a final
- * class with a private constructor and no interface to implement, so UI code cannot substitute a permissive one,
- * and the destructive client methods are module-internal, so UI code cannot skip the engine.
+ * flash / logical-partition / erase / unlock / set-active command, using a device reading taken just beforehand. The
+ * policy is a final class with a private constructor and no interface to implement, so UI code cannot substitute a
+ * permissive one, and the destructive client methods are module-internal, so UI code cannot skip the engine.
  *
  * The policy only ever *adds* refusals: user confirmations in [Approvals] are necessary, never sufficient.
  */
@@ -66,6 +66,9 @@ class SafetyPolicy private constructor(val config: SafetyConfig) {
         if (profile != null) {
             when (step) {
                 is OperationStep.Flash -> checkFlash(step, ctx, profile, snap, v)
+                is OperationStep.DeleteLogicalPartition -> checkLogicalOp(step.partition, null, ctx, profile, snap, v)
+                is OperationStep.CreateLogicalPartition -> checkLogicalOp(step.partition, step.sizeBytes, ctx, profile, snap, v)
+                is OperationStep.ResizeLogicalPartition -> checkLogicalOp(step.partition, step.sizeBytes, ctx, profile, snap, v)
                 is OperationStep.Erase -> checkErase(step, ctx, profile, v)
                 OperationStep.Unlock -> checkUnlock(ctx, profile, snap, v)
                 is OperationStep.SetActiveSlot -> checkSlot(step, profile, snap, v)
@@ -75,7 +78,51 @@ class SafetyPolicy private constructor(val config: SafetyConfig) {
         return if (v.isEmpty()) SafetyDecision.Allowed else SafetyDecision.Refused(v.distinct())
     }
 
-    // ------------------------------------------------------------------ flash
+    // ------------------------------------------------------------------ flash & logical partitions
+
+    private fun isLogicalTarget(partition: String, ctx: SafetyContext): Boolean {
+        val base = PartitionClasses.base(partition)
+        val pkgLogical = ctx.pkg?.logicalPartitions?.map { PartitionClasses.base(it) }?.toSet() ?: emptySet()
+        return PartitionClasses.isLogical(base) || base in pkgLogical
+    }
+
+    private fun checkLogicalOp(
+        partition: String,
+        sizeBytes: Long?,
+        ctx: SafetyContext,
+        profile: DeviceProfile,
+        snap: com.example.otgfastbootflasher.core.device.DeviceSnapshot,
+        v: MutableList<Violation>,
+    ) {
+        checkPartition(partition, profile.flashAllowlist, "flash", profile, v)
+        if (!isLogicalTarget(partition, ctx)) {
+            v += Violation(
+                ViolationCode.PARTITION_NOT_ALLOWED,
+                "Partition '$partition' is not a dynamic logical partition inside 'super'",
+            )
+        }
+        if (snap.mode != DeviceMode.FASTBOOTD) {
+            v += Violation(
+                ViolationCode.MODE_NOT_ALLOWED,
+                "Logical partition '$partition' can only be created, deleted, or resized in userspace FastbootD mode (device is in ${snap.mode})",
+            )
+        }
+        if (sizeBytes != null && sizeBytes <= 0L) {
+            v += Violation(ViolationCode.INVALID_PLAN, "Logical partition '$partition' size must be positive")
+        }
+        val a = ctx.approvals
+        val product = snap.product
+        val targetOk = a.manualTargetProduct != null && a.manualTargetProduct == product
+        val partitionOk = partition in a.manualPartitions
+        if (!targetOk || !partitionOk) {
+            v += Violation(
+                ViolationCode.MANUAL_CONFIRMATION_REQUIRED,
+                "Confirm the target product ('${product ?: "?"}') and logical partition '$partition' manually",
+                expected = product,
+                detected = a.manualTargetProduct,
+            )
+        }
+    }
 
     private fun checkFlash(
         step: OperationStep.Flash,
@@ -85,6 +132,12 @@ class SafetyPolicy private constructor(val config: SafetyConfig) {
         v: MutableList<Violation>,
     ) {
         checkPartition(step.partition, profile.flashAllowlist, "flash", profile, v)
+        if (isLogicalTarget(step.partition, ctx) && snap.mode != DeviceMode.FASTBOOTD) {
+            v += Violation(
+                ViolationCode.MODE_NOT_ALLOWED,
+                "Logical partition '${step.partition}' resides inside 'super' and can only be flashed in userspace FastbootD mode (device is in ${snap.mode})",
+            )
+        }
 
         val pkg = ctx.pkg
         if (pkg == null) {

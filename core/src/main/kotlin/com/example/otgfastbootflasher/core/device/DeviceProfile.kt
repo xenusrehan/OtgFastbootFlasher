@@ -127,7 +127,7 @@ object DeviceProfileParser {
     }
 }
 
-/** Partition classification used by the safety policy. Names are compared after removing an `_a`/`_b` slot suffix. */
+/** Partition classification used by the safety policy and restore planner. Names are compared after removing an `_a`/`_b` slot suffix. */
 object PartitionClasses {
     private val SLOT_SUFFIX = Regex("_[ab]$")
 
@@ -146,5 +146,39 @@ object PartitionClasses {
         "protect1", "protect2", "frp", "misc", "seccfg",
     )
 
+    /** Dynamic (logical) partitions that live inside `super` and can only be managed/flashed in userspace FastbootD. */
+    val LOGICAL_BASES: Set<String> = setOf(
+        "system", "system_ext", "system_dlkm", "product", "vendor", "vendor_dlkm", "odm", "odm_dlkm",
+        "my_bigball", "my_carrier", "my_company", "my_engineering", "my_heytap", "my_manifest",
+        "my_preload", "my_product", "my_region", "my_stock",
+    )
+
+    /** Ordered physical boot, AVB, and recovery partitions flashed in Phase 1 before rebooting into FastbootD. */
+    val BOOTLOADER_PHYSICAL_ORDER: List<String> = listOf(
+        "vbmeta", "vbmeta_system", "vbmeta_vendor", "dtbo", "boot", "init_boot", "vendor_boot", "recovery",
+    )
+
+    val BOOTLOADER_PHYSICAL_BASES: Set<String> = BOOTLOADER_PHYSICAL_ORDER.toSet()
+
+    private val UNSLOTTED_BASES: Set<String> = setOf("super", "userdata", "metadata", "cache", "misc", "persist", "frp")
+
     fun isCritical(partition: String): Boolean = base(partition) in CRITICAL_BASES
+
+    fun isLogical(partition: String): Boolean = base(partition) in LOGICAL_BASES
+
+    fun isBootloaderPhysical(partition: String): Boolean = base(partition) in BOOTLOADER_PHYSICAL_BASES
+
+    /** Normalizes Fastboot `current-slot` values (`"a"`, `"_a"`, `"slot_a"`, `"A"`, `"b"`, `"_b"`, `"B"`) to `"a"` or `"b"`. */
+    fun normalizeSlot(rawSlot: String?): String? {
+        val cleaned = rawSlot?.trim()?.lowercase()?.removePrefix("slot")?.removePrefix("_")?.removePrefix("-") ?: return null
+        return cleaned.takeIf { it == "a" || it == "b" }
+    }
+
+    /** Appends `_a` or `_b` for slotted partitions when [slot] normalizes to `"a"` or `"b"`. */
+    fun withSlot(partitionOrBase: String, slot: String?): String {
+        val b = base(partitionOrBase)
+        val cleanSlot = normalizeSlot(slot) ?: return partitionOrBase
+        if (b in UNSLOTTED_BASES) return b
+        return "${b}_$cleanSlot"
+    }
 }

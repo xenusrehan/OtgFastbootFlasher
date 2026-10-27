@@ -8,16 +8,13 @@ import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import com.example.otgfastbootflasher.core.firmware.BoundedIo
 import com.example.otgfastbootflasher.core.firmware.EntryKind
-import com.example.otgfastbootflasher.core.firmware.FirmwareCompatibility
 import com.example.otgfastbootflasher.core.firmware.FirmwareLoader
 import com.example.otgfastbootflasher.core.firmware.FirmwarePackage
 import com.example.otgfastbootflasher.core.firmware.ImageSource
 import com.example.otgfastbootflasher.core.firmware.PackageKind
-import com.example.otgfastbootflasher.core.firmware.PackageProblem
 import com.example.otgfastbootflasher.core.firmware.PayloadBinExtractor
 import com.example.otgfastbootflasher.core.firmware.RecoveryPackage
 import com.example.otgfastbootflasher.core.firmware.RecoveryZipLoader
-import com.example.otgfastbootflasher.core.firmware.Sha256
 import com.example.otgfastbootflasher.core.firmware.ZipInspector
 import java.io.File
 import java.io.FileNotFoundException
@@ -38,8 +35,11 @@ class UriImageSource(
 }
 
 /**
- * Brings user-selected firmware into the core loader. Nothing is executed. Archives are copied once into the app's
- * private cache (ZIP needs random access) after a free-space check, and removed by [clearTemporaryFiles].
+ * Brings user-selected firmware into the core loader. Nothing is executed.
+ *
+ * For OTA ZIPs that contain `payload.bin`, `payload.bin` is streamed directly out of the selected document URI in one
+ * pass (computing the outer ZIP SHA-256 on the fly without copying the outer `.zip` to disk), and partition images are
+ * staged one at a time on demand during flashing (Approach 2).
  */
 class FirmwareImporter(private val app: Application) {
     private val resolver: ContentResolver get() = app.contentResolver
@@ -71,8 +71,51 @@ class FirmwareImporter(private val app: Application) {
         val (name, size) = describe(uri)
         if (size > 0) {
             val free = StatFs(cacheDir.path).availableBytes
-            if (free < size + FREE_SPACE_MARGIN) throw ImportException("Not enough free storage to inspect this archive (needs about ${(size + FREE_SPACE_MARGIN) / (1 shl 20)} MiB, ${free / (1 shl 20)} MiB free)")
+            if (free < size + FREE_SPACE_MARGIN) {
+                throw ImportException(
+                    "Not enough free storage to stage this archive (needs about ${(size + FREE_SPACE_MARGIN) / (1 shl 20)} MiB, ${free / (1 shl 20)} MiB free)",
+                )
+            }
         }
+
+        // First try streaming payload.bin directly from the selected ZIP URI without copying the outer .zip to disk.
+        val payloadFile = File(cacheDir, "payload-${UUID.randomUUID()}.bin")
+        val stagingDir = File(cacheDir, "payload-stage-${UUID.randomUUID()}")
+        val streamedPayload = try {
+            val stream = resolver.openInputStream(uri) ?: throw ImportException("Cannot open the selected file")
+            stream.use { ins -> PayloadBinExtractor.extractPayloadFromZipStream(ins, size, payloadFile, progress) }
+        } catch (e: PayloadBinExtractor.PayloadException) {
+            payloadFile.delete()
+            stagingDir.deleteRecursively()
+            throw ImportException("Could not extract payload.bin safely: ${e.message}")
+        } catch (e: ImportException) {
+            payloadFile.delete()
+            stagingDir.deleteRecursively()
+            throw e
+        } catch (e: Exception) {
+            payloadFile.delete()
+            stagingDir.deleteRecursively()
+            throw ImportException("Could not read archive: ${e.message ?: e.javaClass.simpleName}")
+        }
+
+        if (streamedPayload.first) {
+            try {
+                return FirmwareLoader.loadPayload(
+                    label = name,
+                    payloadFile = payloadFile,
+                    stagingDirectory = stagingDir,
+                    packageSha256 = streamedPayload.second,
+                    progress = progress,
+                )
+            } catch (e: Exception) {
+                payloadFile.delete()
+                stagingDir.deleteRecursively()
+                if (e is ImportException) throw e
+                throw ImportException("Could not inspect payload.bin safely: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+
+        // Standard Fastboot .img ZIP: copy once for random-access ZipFile inspection.
         val target = File(cacheDir, UUID.randomUUID().toString() + ".zip") // random name: archive entry names are never used as paths
         try {
             val input = resolver.openInputStream(uri) ?: throw ImportException("Cannot open the selected file")
@@ -92,36 +135,6 @@ class FirmwareImporter(private val app: Application) {
         } catch (e: IOException) {
             target.delete()
             throw ImportException("Could not copy the archive: ${e.message}")
-        }
-        val containsPayload = try {
-            java.util.zip.ZipFile(target).use { zip ->
-                val entries = zip.entries()
-                var found = 0
-                while (entries.hasMoreElements()) {
-                    val entry = entries.nextElement()
-                    if (!entry.isDirectory && entry.name.substringAfterLast('/') == "payload.bin") found++
-                }
-                found > 0
-            }
-        } catch (e: IOException) {
-            target.delete()
-            throw ImportException("Could not inspect archive: ${e.message}")
-        }
-        if (containsPayload) {
-            val outputDir = File(cacheDir, "payload-images-${UUID.randomUUID()}")
-            try {
-                val extracted = PayloadBinExtractor.extractFromZip(target, outputDir, progress = progress)
-                val loaded = FirmwareLoader.loadDirectory(outputDir, progress)
-                val outerHash = target.inputStream().use { Sha256.digest(it) { bytes -> progress("Hashing $name", bytes, target.length()) }.first }
-                val warnings = extracted.warnings.map { PackageProblem(it, blocking = false) }
-                val ignored = loaded.ignoredExecutables + "payload.bin (decoded into ${extracted.partitions.size} partition images; payload itself is never executed)"
-                return FirmwarePackage(PackageKind.ZIP, name, loaded.images, FirmwareCompatibility.NONE, loaded.problems + warnings, outerHash, ignored)
-            } catch (e: Exception) {
-                outputDir.deleteRecursively()
-                target.delete()
-                if (e is ImportException) throw e
-                throw ImportException("Could not extract payload.bin safely: ${e.message ?: e.javaClass.simpleName}")
-            }
         }
         val pkg = FirmwareLoader.loadZip(target, progress)
         // Re-label with the user's file name instead of the random temporary name.

@@ -598,14 +598,15 @@ class OperationEngineSafetyTest {
 
     @Test fun engineIsTheOnlyPlaceThatCallsDestructiveClientMethods() {
         val root = findProfilesDir().parentFile
+        val pattern = Regex("(flashUnchecked|flashSparseUnchecked|eraseUnchecked|deleteLogicalPartitionUnchecked|createLogicalPartitionUnchecked|resizeLogicalPartitionUnchecked|unlockUnchecked|setActiveSlotUnchecked|downloadUnchecked)\\(")
         val callers = File(root, "core/src/main").walkTopDown().filter { it.isFile && it.extension == "kt" }
-            .filter { f -> Regex("(flashUnchecked|eraseUnchecked|unlockUnchecked|setActiveSlotUnchecked|downloadUnchecked)\\(").containsMatchIn(f.readText()) }
+            .filter { f -> pattern.containsMatchIn(f.readText()) }
             .map { it.name }.toSet()
         assertEquals(setOf("FastbootClient.kt", "OperationEngine.kt"), callers)
         val appDir = File(root, "app/src")
         if (appDir.isDirectory) {
             val bad = appDir.walkTopDown().filter { it.isFile && it.extension == "kt" }
-                .filter { Regex("(flashUnchecked|eraseUnchecked|unlockUnchecked|setActiveSlotUnchecked|downloadUnchecked)").containsMatchIn(it.readText()) }.toList()
+                .filter { Regex("(flashUnchecked|flashSparseUnchecked|eraseUnchecked|deleteLogicalPartitionUnchecked|createLogicalPartitionUnchecked|resizeLogicalPartitionUnchecked|unlockUnchecked|setActiveSlotUnchecked|downloadUnchecked)").containsMatchIn(it.readText()) }.toList()
             assertTrue("app code must not reference destructive client methods: $bad", bad.isEmpty())
         }
     }

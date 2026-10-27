@@ -1,5 +1,6 @@
 package com.example.otgfastbootflasher.core.firmware
 
+import com.example.otgfastbootflasher.core.device.PartitionClasses
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import org.tukaani.xz.XZInputStream
 import java.io.BufferedInputStream
@@ -11,17 +12,34 @@ import java.io.InputStream
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 
 /**
- * Conservative extractor for Android OTA payload.bin files.
+ * Conservative extractor and inspector for Android OTA payload.bin files.
  *
  * Supports full-image payload operations REPLACE, REPLACE_BZ, REPLACE_XZ, ZERO and DISCARD.
  * Incremental operations that require source-device blocks, and unknown/new operations, are rejected before output
- * files are created. This class extracts images only; it does not decide which images are safe to flash.
+ * files are created. This class inspects or extracts images only; it does not decide which images are safe to flash.
  */
 object PayloadBinExtractor {
     data class PartitionResult(val name: String, val image: File, val size: Long, val sha256: String)
     data class Result(val payloadVersion: Long, val blockSize: Int, val partitions: List<PartitionResult>, val warnings: List<String>)
+
+    data class PartitionSpec(
+        val name: String,
+        val size: Long,
+        val manifestSha256: String?,
+        val isLogical: Boolean,
+        val operationCount: Int,
+    )
+
+    data class PayloadInspection(
+        val payloadVersion: Long,
+        val blockSize: Int,
+        val partitions: List<PartitionSpec>,
+        val logicalPartitions: Set<String>,
+        val warnings: List<String>,
+    )
 
     data class Limits(
         val maxManifestBytes: Long = 64L * 1024 * 1024,
@@ -29,6 +47,176 @@ object PayloadBinExtractor {
         val maxOperationsPerPartition: Int = 200_000,
         val maxOutputBytes: Long = 128L shl 30,
     )
+
+    /**
+     * Streams a ZIP archive in a single pass, extracting its sole `payload.bin` entry into [payloadOut] while
+     * computing the SHA-256 of the entire outer ZIP stream. If the archive contains no `payload.bin`, [payloadOut]
+     * is deleted and `false to ""` is returned so the caller can fall back to standard `.img` archive loading.
+     */
+    fun extractPayloadFromZipStream(
+        zipStream: InputStream,
+        zipSize: Long,
+        payloadOut: File,
+        progress: (String, Long, Long) -> Unit = { _, _, _ -> },
+    ): Pair<Boolean, String> {
+        val outerDigest = MessageDigest.getInstance("SHA-256")
+        var outerBytesRead = 0L
+        val countingInput = object : InputStream() {
+            override fun read(): Int {
+                val b = zipStream.read()
+                if (b >= 0) {
+                    outerDigest.update(b.toByte())
+                    outerBytesRead++
+                }
+                return b
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                val n = zipStream.read(b, off, len)
+                if (n > 0) {
+                    outerDigest.update(b, off, n)
+                    outerBytesRead += n
+                }
+                return n
+            }
+        }
+
+        var payloadCount = 0
+        try {
+            ZipInputStream(BufferedInputStream(countingInput)).use { zis ->
+                val buf = ByteArray(256 * 1024)
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    if (!entry.isDirectory && entry.name.substringAfterLast('/') == "payload.bin") {
+                        payloadCount++
+                        if (payloadCount > 1) {
+                            throw PayloadException("ZIP contains multiple payload.bin entries; refusing to guess")
+                        }
+                        payloadOut.outputStream().buffered().use { out ->
+                            var written = 0L
+                            while (true) {
+                                val n = zis.read(buf)
+                                if (n < 0) break
+                                written += n
+                                if (entry.size > 0 && written > entry.size) {
+                                    throw PayloadException("payload.bin exceeds its declared ZIP size")
+                                }
+                                out.write(buf, 0, n)
+                                val totalTarget = if (entry.size > 0) entry.size else zipSize.coerceAtLeast(written)
+                                progress("Streaming payload.bin from ZIP", written, totalTarget)
+                            }
+                            if (written <= 0L) throw PayloadException("payload.bin is empty")
+                            if (entry.size > 0 && written != entry.size) {
+                                throw PayloadException("payload.bin is truncated ($written of ${entry.size} bytes)")
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                }
+                if (payloadCount == 0) {
+                    payloadOut.delete()
+                    return false to ""
+                }
+                // Drain any remaining trailer bytes of the outer ZIP stream so the outer SHA-256 is complete.
+                while (countingInput.read(buf) >= 0) {
+                    progress("Finishing outer ZIP checksum", outerBytesRead, zipSize.coerceAtLeast(outerBytesRead))
+                }
+            }
+            return true to Hex.encode(outerDigest.digest())
+        } catch (e: Exception) {
+            payloadOut.delete()
+            if (e is PayloadException) throw e
+            throw PayloadException("Could not stream payload.bin from ZIP: ${e.message ?: e.javaClass.simpleName}", e)
+        }
+    }
+
+    /**
+     * Validates the `CrAU` header, manifest, and every partition operation in [payloadFile] without creating any
+     * output `.img` files on disk. Delta payloads or corrupt manifests fail here before anything can be planned.
+     */
+    fun inspect(payloadFile: File, limits: Limits = Limits()): PayloadInspection {
+        val parsed = parseAndValidate(payloadFile, limits)
+        val specs = parsed.partitions.map { p ->
+            val isLogical = p.name in parsed.logicalPartitions || PartitionClasses.isLogical(p.name)
+            PartitionSpec(
+                name = p.name,
+                size = p.size,
+                manifestSha256 = p.manifestSha256,
+                isLogical = isLogical,
+                operationCount = p.operations.size,
+            )
+        }
+        val effectiveLogical = specs.filter { it.isLogical }.map { it.name }.toSet()
+        return PayloadInspection(
+            payloadVersion = parsed.version,
+            blockSize = parsed.blockSize,
+            partitions = specs,
+            logicalPartitions = effectiveLogical,
+            warnings = listOf("Indexed payload.bin manifest for on-demand single-partition extraction. Device compatibility and flashing order still require separate validation."),
+        )
+    }
+
+    /**
+     * Extracts a single partition [partitionName] from [payloadFile] into [outputFile], verifying every operation's
+     * SHA-256 and, when present in the manifest, the reconstructed partition's SHA-256.
+     */
+    fun extractPartition(
+        payloadFile: File,
+        partitionName: String,
+        outputFile: File,
+        limits: Limits = Limits(),
+        progress: (String, Long, Long) -> Unit = { _, _, _ -> },
+    ): PartitionResult {
+        val parsed = parseAndValidate(payloadFile, limits)
+        val partition = parsed.partitions.firstOrNull { it.name == partitionName }
+            ?: throw PayloadException("Partition '$partitionName' is not present in payload.bin")
+        val parent = outputFile.parentFile
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            throw PayloadException("Cannot create output directory")
+        }
+        val usable = (parent ?: outputFile).usableSpace
+        val requiredWithMargin = checkedAdd(partition.size, 64L * 1024 * 1024, "Required storage size overflow")
+        if (usable in 1 until requiredWithMargin) {
+            throw PayloadException("Insufficient free storage to stage ${partition.name}: need approximately ${requiredWithMargin / (1 shl 20)} MiB, have ${usable / (1 shl 20)} MiB")
+        }
+        val partDataTotal = partition.operations.sumOf { it.dataLength }.coerceAtLeast(1L)
+        try {
+            if (outputFile.exists() && !outputFile.delete()) {
+                throw PayloadException("Cannot replace existing output ${outputFile.name}")
+            }
+            var completed = 0L
+            RandomAccessFile(outputFile, "rw").use { target ->
+                target.setLength(partition.size)
+                partition.operations.forEach operationLoop@{ op ->
+                    if (op.type == OP_ZERO || op.type == OP_DISCARD) {
+                        return@operationLoop
+                    }
+                    verifyOperationDataHash(payloadFile, parsed.dataOffset + op.dataOffset, op)
+                    val bounded = BoundedFileInputStream(payloadFile, parsed.dataOffset + op.dataOffset, op.dataLength)
+                    val decoded = when (op.type) {
+                        OP_REPLACE -> bounded
+                        OP_REPLACE_BZ -> BZip2CompressorInputStream(BufferedInputStream(bounded), true)
+                        OP_REPLACE_XZ -> XZInputStream(BufferedInputStream(bounded))
+                        else -> throw PayloadException("Unsupported operation ${op.type}")
+                    }
+                    decoded.use { input -> writeOperation(input, target, op.extents, parsed.blockSize, partition.size) }
+                    completed += op.dataLength
+                    progress("Extracting ${partition.name}", completed, partDataTotal)
+                }
+            }
+            val digest = FileInputStream(outputFile).use {
+                Sha256.digest(it) { bytes -> progress("Hashing ${outputFile.name}", bytes, outputFile.length()) }.first
+            }
+            if (partition.manifestSha256 != null && !partition.manifestSha256.equals(digest, ignoreCase = true)) {
+                throw PayloadException("Extracted partition ${partition.name} SHA-256 does not match payload manifest")
+            }
+            return PartitionResult(partition.name, outputFile, outputFile.length(), digest)
+        } catch (e: Exception) {
+            outputFile.delete()
+            if (e is PayloadException) throw e
+            throw PayloadException("Payload partition extraction failed for $partitionName: ${e.message ?: e.javaClass.simpleName}", e)
+        }
+    }
 
     fun extractFromZip(zipFile: File, outputDirectory: File, limits: Limits = Limits(), progress: (String, Long, Long) -> Unit = { _, _, _ -> }): Result {
         val payloadFile = File(outputDirectory.parentFile ?: outputDirectory, "payload-${System.nanoTime()}.bin")
@@ -59,35 +247,10 @@ object PayloadBinExtractor {
     }
 
     fun extract(payloadFile: File, outputDirectory: File, limits: Limits = Limits(), progress: (String, Long, Long) -> Unit = { _, _, _ -> }): Result {
-        if (!payloadFile.isFile || payloadFile.length() < 24) throw PayloadException("payload.bin is missing or too small")
-        val parsed = parsePayload(payloadFile, limits)
-        if (parsed.partitions.isEmpty()) throw PayloadException("Payload manifest has no partitions")
-        if (parsed.partitions.size > limits.maxPartitions) throw PayloadException("Payload contains too many partitions (${parsed.partitions.size})")
-
-        // Validate every operation before creating any partition image, so delta payloads fail without partial output.
-        val duplicateNames = parsed.partitions.groupBy { it.name.lowercase() }.filterValues { it.size > 1 }.keys
-        if (duplicateNames.isNotEmpty()) throw PayloadException("Payload contains duplicate partition names: ${duplicateNames.joinToString()}")
+        val parsed = parseAndValidate(payloadFile, limits)
         var totalOutput = 0L
         parsed.partitions.forEach { p ->
-            if (p.name.isBlank() || !PARTITION_NAME.matches(p.name)) throw PayloadException("Invalid partition name in payload manifest")
-            if (p.size <= 0L) throw PayloadException("Partition ${p.name} has invalid new size ${p.size}")
             totalOutput = checkedAdd(totalOutput, p.size, "Total output size overflow")
-            if (totalOutput > limits.maxOutputBytes) throw PayloadException("Payload output exceeds configured limit of ${limits.maxOutputBytes} bytes")
-            if (p.operations.size > limits.maxOperationsPerPartition) throw PayloadException("Partition ${p.name} has too many operations")
-            p.operations.forEach { op ->
-                if (op.type !in SUPPORTED_TYPES) throw PayloadException("Partition ${p.name} uses unsupported/delta operation ${op.type}; this payload cannot be safely reconstructed without source images")
-                if (op.type in DATA_TYPES && (op.dataOffset < 0 || op.dataLength <= 0)) throw PayloadException("Partition ${p.name} has invalid operation data range")
-                val dstBytes = op.extents.fold(0L) { sum, extent -> checkedAdd(sum, checkedMultiply(extent.numBlocks, parsed.blockSize.toLong(), "Extent size overflow"), "Extent total overflow") }
-                if (dstBytes <= 0 && op.type !in setOf(OP_ZERO, OP_DISCARD)) throw PayloadException("Partition ${p.name} contains an empty data operation")
-                if (op.type in DATA_TYPES && op.extents.isEmpty()) throw PayloadException("Partition ${p.name} has a data operation without destination extents")
-                if (op.dstLength > 0 && op.dstLength != dstBytes) throw PayloadException("Partition ${p.name} operation dst_length does not match its destination extents")
-                if (dstBytes > p.size) throw PayloadException("Partition ${p.name} operation exceeds declared partition size")
-                op.extents.forEach { extent ->
-                    val end = checkedAdd(checkedMultiply(extent.startBlock, parsed.blockSize.toLong(), "Extent offset overflow"), checkedMultiply(extent.numBlocks, parsed.blockSize.toLong(), "Extent size overflow"), "Extent end overflow")
-                    if (end > p.size) throw PayloadException("Partition ${p.name} has an extent outside its declared size")
-                }
-                if (op.type in DATA_TYPES && checkedAdd(op.dataOffset, op.dataLength, "Operation data range overflow") > parsed.dataLength) throw PayloadException("Partition ${p.name} operation points outside payload data")
-            }
         }
 
         if (!outputDirectory.exists() && !outputDirectory.mkdirs()) throw PayloadException("Cannot create output directory")
@@ -122,6 +285,9 @@ object PayloadBinExtractor {
                     }
                 }
                 val digest = FileInputStream(out).use { Sha256.digest(it) { bytes -> progress("Hashing ${out.name}", bytes, out.length()) }.first }
+                if (partition.manifestSha256 != null && !partition.manifestSha256.equals(digest, ignoreCase = true)) {
+                    throw PayloadException("Extracted partition ${partition.name} SHA-256 does not match payload manifest")
+                }
                 results += PartitionResult(partition.name, out, out.length(), digest)
             }
         } catch (e: Exception) {
@@ -131,6 +297,40 @@ object PayloadBinExtractor {
             throw PayloadException("Payload extraction failed: ${e.message ?: e.javaClass.simpleName}", e)
         }
         return Result(parsed.version, parsed.blockSize, results, listOf("Extracted partition images only. Device compatibility and flashing order still require separate validation."))
+    }
+
+    private fun parseAndValidate(payloadFile: File, limits: Limits): ParsedPayload {
+        if (!payloadFile.isFile || payloadFile.length() < 24) throw PayloadException("payload.bin is missing or too small")
+        val parsed = parsePayload(payloadFile, limits)
+        if (parsed.partitions.isEmpty()) throw PayloadException("Payload manifest has no partitions")
+        if (parsed.partitions.size > limits.maxPartitions) throw PayloadException("Payload contains too many partitions (${parsed.partitions.size})")
+
+        // Validate every operation before creating any partition image, so delta payloads fail without partial output.
+        val duplicateNames = parsed.partitions.groupBy { it.name.lowercase() }.filterValues { it.size > 1 }.keys
+        if (duplicateNames.isNotEmpty()) throw PayloadException("Payload contains duplicate partition names: ${duplicateNames.joinToString()}")
+        var totalOutput = 0L
+        parsed.partitions.forEach { p ->
+            if (p.name.isBlank() || !PARTITION_NAME.matches(p.name)) throw PayloadException("Invalid partition name in payload manifest")
+            if (p.size <= 0L) throw PayloadException("Partition ${p.name} has invalid new size ${p.size}")
+            totalOutput = checkedAdd(totalOutput, p.size, "Total output size overflow")
+            if (totalOutput > limits.maxOutputBytes) throw PayloadException("Payload output exceeds configured limit of ${limits.maxOutputBytes} bytes")
+            if (p.operations.size > limits.maxOperationsPerPartition) throw PayloadException("Partition ${p.name} has too many operations")
+            p.operations.forEach { op ->
+                if (op.type !in SUPPORTED_TYPES) throw PayloadException("Partition ${p.name} uses unsupported/delta operation ${op.type}; this payload cannot be safely reconstructed without source images")
+                if (op.type in DATA_TYPES && (op.dataOffset < 0 || op.dataLength <= 0)) throw PayloadException("Partition ${p.name} has invalid operation data range")
+                val dstBytes = op.extents.fold(0L) { sum, extent -> checkedAdd(sum, checkedMultiply(extent.numBlocks, parsed.blockSize.toLong(), "Extent size overflow"), "Extent total overflow") }
+                if (dstBytes <= 0 && op.type !in setOf(OP_ZERO, OP_DISCARD)) throw PayloadException("Partition ${p.name} contains an empty data operation")
+                if (op.type in DATA_TYPES && op.extents.isEmpty()) throw PayloadException("Partition ${p.name} has a data operation without destination extents")
+                if (op.dstLength > 0 && op.dstLength != dstBytes) throw PayloadException("Partition ${p.name} operation dst_length does not match its destination extents")
+                if (dstBytes > p.size) throw PayloadException("Partition ${p.name} operation exceeds declared partition size")
+                op.extents.forEach { extent ->
+                    val end = checkedAdd(checkedMultiply(extent.startBlock, parsed.blockSize.toLong(), "Extent offset overflow"), checkedMultiply(extent.numBlocks, parsed.blockSize.toLong(), "Extent size overflow"), "Extent end overflow")
+                    if (end > p.size) throw PayloadException("Partition ${p.name} has an extent outside its declared size")
+                }
+                if (op.type in DATA_TYPES && checkedAdd(op.dataOffset, op.dataLength, "Operation data range overflow") > parsed.dataLength) throw PayloadException("Partition ${p.name} operation points outside payload data")
+            }
+        }
+        return parsed
     }
 
     private fun writeOperation(input: InputStream, target: RandomAccessFile, extents: List<Extent>, blockSize: Int, partitionSize: Long) {
@@ -175,8 +375,16 @@ object PayloadBinExtractor {
         if (!digest.digest().contentEquals(op.dataSha256)) throw PayloadException("Operation data SHA-256 mismatch")
     }
 
-    private data class ParsedPayload(val version: Long, val blockSize: Int, val dataOffset: Long, val dataLength: Long, val partitions: List<Partition>)
-    private data class Partition(val name: String, val size: Long, val operations: List<Operation>)
+    private data class ParsedPayload(
+        val version: Long,
+        val blockSize: Int,
+        val dataOffset: Long,
+        val dataLength: Long,
+        val partitions: List<Partition>,
+        val logicalPartitions: Set<String>,
+    )
+
+    private data class Partition(val name: String, val size: Long, val manifestSha256: String?, val operations: List<Operation>)
     private data class Operation(val type: Int, val extents: List<Extent>, val dstLength: Long, val dataOffset: Long, val dataLength: Long, val dataSha256: ByteArray)
     private data class Extent(val startBlock: Long, val numBlocks: Long)
 
@@ -194,11 +402,27 @@ object PayloadBinExtractor {
             if (dataOffset > raf.length()) throw PayloadException("Payload metadata is truncated")
             val manifest = ByteArray(manifestSize.toInt())
             raf.readFully(manifest)
-            val block = ProtoReader(manifest).readFields().firstOrNull { it.number == 3 && it.wire == 0 }?.varint?.toInt() ?: 4096
+            val manifestFields = ProtoReader(manifest).readFields()
+            val block = manifestFields.firstOrNull { it.number == 3 && it.wire == 0 }?.varint?.toInt() ?: 4096
             if (block <= 0 || block > 1024 * 1024) throw PayloadException("Invalid payload block size $block")
-            val partitions = ProtoReader(manifest).readFields().filter { it.number == 13 && it.wire == 2 }.map { parsePartition(it.bytes!!) }
-            return ParsedPayload(version, block, dataOffset, raf.length() - dataOffset, partitions)
+            val partitions = manifestFields.filter { it.number == 13 && it.wire == 2 }.map { parsePartition(it.bytes!!) }
+            val dynamicMeta = manifestFields.firstOrNull { it.number == 15 && it.wire == 2 }?.bytes
+            val logicalNames = if (dynamicMeta != null) parseDynamicPartitionNames(dynamicMeta) else emptySet()
+            return ParsedPayload(version, block, dataOffset, raf.length() - dataOffset, partitions, logicalNames)
         }
+    }
+
+    private fun parseDynamicPartitionNames(bytes: ByteArray): Set<String> {
+        val out = LinkedHashSet<String>()
+        val groups = ProtoReader(bytes).readFields().filter { it.number == 1 && it.wire == 2 }
+        groups.forEach { groupField ->
+            val gFields = ProtoReader(groupField.bytes!!).readFields()
+            gFields.filter { it.number == 3 && it.wire == 2 }.forEach { nameField ->
+                val name = nameField.bytes!!.toString(Charsets.UTF_8).trim()
+                if (name.isNotEmpty() && PARTITION_NAME.matches(name)) out += name
+            }
+        }
+        return out
     }
 
     private fun parsePartition(bytes: ByteArray): Partition {
@@ -214,16 +438,26 @@ object PayloadBinExtractor {
         }?.bytes
             ?: throw PayloadException("Partition $name lacks new_partition_info")
 
-        val size = ProtoReader(infoBytes).readFields()
+        val infoFields = ProtoReader(infoBytes).readFields()
+        val size = infoFields
             .firstOrNull { it.number == 1 && it.wire == 0 }
             ?.varint
             ?: throw PayloadException("Partition $name lacks new size")
+
+        val hashBytes = infoFields
+            .firstOrNull { it.number == 2 && it.wire == 2 }
+            ?.bytes
+        val manifestSha256 = when {
+            hashBytes == null || hashBytes.isEmpty() -> null
+            hashBytes.size != 32 -> throw PayloadException("Partition $name new_partition_info hash is not a SHA-256 digest")
+            else -> Hex.encode(hashBytes)
+        }
 
         val ops = fields
             .filter { it.number == 8 && it.wire == 2 }
             .map { parseOperation(it.bytes!!) }
 
-        return Partition(name, size, ops)
+        return Partition(name, size, manifestSha256, ops)
     }
 
     private fun parseOperation(bytes: ByteArray): Operation {

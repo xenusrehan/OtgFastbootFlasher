@@ -8,8 +8,8 @@ import java.io.IOException
 typealias LoadProgress = (String, Long, Long) -> Unit
 
 /**
- * Builds a [FirmwarePackage] from a file, ZIP archive or set of image sources. Never executes anything from the
- * package and never trusts file names as paths. Problems are reported in the result, not thrown, so the UI can
+ * Builds a [FirmwarePackage] from a file, ZIP archive, `payload.bin`, or set of image sources. Never executes anything
+ * from the package and never trusts file names as paths. Problems are reported in the result, not thrown, so the UI can
  * show them; any blocking problem prevents flashing via the safety policy.
  */
 object FirmwareLoader {
@@ -37,6 +37,57 @@ object FirmwareLoader {
             .forEach { texts[it.name.lowercase()] = it.readText() }
         val ignored = children.filter { ZipInspector.classify(it.name) == EntryKind.EXECUTABLE_OR_SCRIPT }.map { it.name }
         return loadSources(dir.name, PackageKind.DIRECTORY, images, texts, ignored, progress)
+    }
+
+    /**
+     * Indexes a validated `payload.bin` for on-demand single-partition extraction (Approach 2).
+     *
+     * Partition images are NOT extracted upfront: each [FirmwareImage] uses a [PayloadPartitionImageSource] that stages
+     * only the active partition into [stagingDirectory] when opened and evicts any prior partition image first.
+     */
+    fun loadPayload(
+        label: String,
+        payloadFile: File,
+        stagingDirectory: File,
+        packageSha256: String? = null,
+        progress: LoadProgress = { _, _, _ -> },
+    ): FirmwarePackage {
+        val problems = ArrayList<PackageProblem>()
+        val inspection = PayloadBinExtractor.inspect(payloadFile)
+        val images = ArrayList<FirmwareImage>()
+        for (spec in inspection.partitions.sortedBy { it.name }) {
+            val source = PayloadPartitionImageSource(payloadFile, spec.name, spec.size, stagingDirectory, spec.manifestSha256)
+            if (spec.size <= 0L) {
+                problems += PackageProblem("${source.name} is empty", blocking = true, entryName = source.name)
+                images += FirmwareImage(source.name, spec.size, null, Integrity.CORRUPT, source, suggest(source.name), spec.manifestSha256, null)
+                continue
+            }
+            if (spec.size > MAX_IMAGE_BYTES) {
+                problems += PackageProblem("${source.name} is larger than 4 GiB; Fastboot downloads are limited to 32-bit sizes", blocking = true, entryName = source.name)
+                images += FirmwareImage(source.name, spec.size, null, Integrity.CORRUPT, source, suggest(source.name), spec.manifestSha256, null)
+                continue
+            }
+            if (spec.manifestSha256 != null && Hex.isSha256(spec.manifestSha256)) {
+                val lower = spec.manifestSha256.lowercase()
+                images += FirmwareImage(source.name, spec.size, lower, Integrity.INTACT, source, suggest(source.name), lower, null)
+            } else {
+                val img = hashImage(source, null, null, problems, progress)
+                source.evictStaged()
+                images += img
+            }
+        }
+        val warnings = inspection.warnings.map { PackageProblem(it, blocking = false) }
+        val ignored = listOf("payload.bin (${inspection.partitions.size} partition(s) indexed; extracted one at a time on demand)")
+        return FirmwarePackage(
+            kind = PackageKind.ZIP,
+            label = label,
+            images = images,
+            compatibility = FirmwareCompatibility.NONE,
+            problems = problems + warnings,
+            packageSha256 = packageSha256,
+            ignoredExecutables = ignored,
+            logicalPartitions = inspection.logicalPartitions,
+        )
     }
 
     /** Generic entry point used by the Android app for Storage Access Framework documents. */

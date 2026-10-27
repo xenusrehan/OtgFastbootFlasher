@@ -20,6 +20,7 @@ import com.example.otgfastbootflasher.core.device.DeviceMode
 import com.example.otgfastbootflasher.core.device.DeviceProfile
 import com.example.otgfastbootflasher.core.device.DeviceSnapshot
 import com.example.otgfastbootflasher.core.device.DeviceTransitionCoordinator
+import com.example.otgfastbootflasher.core.device.PartitionClasses
 import com.example.otgfastbootflasher.core.device.ProfileFormatException
 import com.example.otgfastbootflasher.core.device.ProfileMatcher
 import com.example.otgfastbootflasher.core.device.TransitionStatus
@@ -40,6 +41,9 @@ import com.example.otgfastbootflasher.core.operations.OperationPlan
 import com.example.otgfastbootflasher.core.operations.OperationReport
 import com.example.otgfastbootflasher.core.operations.OperationStep
 import com.example.otgfastbootflasher.core.operations.RebootTarget
+import com.example.otgfastbootflasher.core.operations.RestorePhase
+import com.example.otgfastbootflasher.core.operations.RestorePlanBundle
+import com.example.otgfastbootflasher.core.operations.RestorePlanner
 import com.example.otgfastbootflasher.core.operations.SideloadEngine
 import com.example.otgfastbootflasher.core.operations.SideloadListener
 import com.example.otgfastbootflasher.core.operations.SideloadReport
@@ -85,7 +89,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 enum class LinkKind { NONE, FASTBOOT, ADB }
-enum class PlanKind { FLASH, ERASE, UNLOCK, SLOT, REBOOT }
+enum class PlanKind { FLASH, RESTORE, ERASE, UNLOCK, SLOT, REBOOT }
 
 class FlashRow(val imageName: String, val size: Long, initialPartition: String) {
     /** Nothing is selected by default: packages are never flashed blindly. */
@@ -247,6 +251,9 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var planKind by mutableStateOf(PlanKind.FLASH)
     val flashRows = mutableStateListOf<FlashRow>()
     var rebootAfterFlash by mutableStateOf(false)
+    var restorePhase by mutableStateOf(RestorePhase.BOOTLOADER_PHYSICAL)
+    var restoreRebootAfterPhase2 by mutableStateOf(true)
+    var restorePhase2RebootTarget by mutableStateOf(RebootTarget.RECOVERY)
     var erasePartition by mutableStateOf("")
     var slotInput by mutableStateOf("")
     var rebootTarget by mutableStateOf(RebootTarget.NORMAL)
@@ -539,6 +546,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 snapshot = snap
                 verdict = v
                 transitionStatus = tStatus
+                autoSelectActiveSlotForFlashRows(snap.currentSlot, autoProfile)
+                if (snap.mode == DeviceMode.FASTBOOTD && planKind == PlanKind.RESTORE) {
+                    restorePhase = RestorePhase.FASTBOOTD_LOGICAL
+                }
             }
             log.add("Read device info: mode=${snap.mode}, product=${snap.product ?: "(none)"}, profile=${autoProfile?.id ?: "(none)"}, verified=${v is IdentityVerdict.Verified}")
         } catch (e: Exception) {
@@ -638,6 +649,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                     snapshot = snap
                     verdict = v
                     transitionStatus = tStatus
+                    autoSelectActiveSlotForFlashRows(snap.currentSlot, profile)
                 }
                 log.add("Identity check against '${profile?.id ?: "(no profile)"}': ${if (v is IdentityVerdict.Verified) "VERIFIED" else "NOT verified"}")
             } catch (e: Exception) {
@@ -941,8 +953,44 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun resetPlanDraft(pkg: FirmwarePackage) {
         flashRows.clear()
-        pkg.images.forEach { flashRows.add(FlashRow(it.name, it.size, it.suggestedPartition.orEmpty())) }
+        val activeSlot = PartitionClasses.normalizeSlot(snapshot?.currentSlot)
+        val profile = selectedProfile
+        pkg.images.forEach { img ->
+            val baseSuggested = img.suggestedPartition.orEmpty()
+            val resolved = if (activeSlot != null && baseSuggested.isNotEmpty()) {
+                val candidate = PartitionClasses.withSlot(baseSuggested, activeSlot)
+                if (profile == null || candidate in profile.flashAllowlist) candidate else baseSuggested
+            } else {
+                baseSuggested
+            }
+            flashRows.add(FlashRow(img.name, img.size, resolved))
+        }
+        if (pkg.logicalPartitions.isNotEmpty() || pkg.images.size > 4) {
+            planKind = PlanKind.RESTORE
+            restorePhase = if (snapshot?.mode == DeviceMode.FASTBOOTD) RestorePhase.FASTBOOTD_LOGICAL else RestorePhase.BOOTLOADER_PHYSICAL
+        }
         clearConfirmations()
+    }
+
+    /** Automatically updates slotted partition names in [flashRows] to match the connected phone's active slot (`a` or `b`). */
+    private fun autoSelectActiveSlotForFlashRows(rawSlot: String?, profile: DeviceProfile?) {
+        val slot = PartitionClasses.normalizeSlot(rawSlot) ?: return
+        var changed = false
+        flashRows.forEach { row ->
+            val current = row.partition.trim().ifEmpty { row.imageName.removeSuffix(".img").removeSuffix(".IMG") }
+            if (current.isNotEmpty()) {
+                val candidate = PartitionClasses.withSlot(current, slot)
+                if ((profile == null || candidate in profile.flashAllowlist) && row.partition != candidate) {
+                    row.partition = candidate
+                    changed = true
+                }
+            }
+        }
+        if (changed) clearConfirmations()
+    }
+
+    fun applyActiveSlotToFlashRows() {
+        autoSelectActiveSlotForFlashRows(snapshot?.currentSlot, selectedProfile)
     }
 
     private fun clearConfirmations() {
@@ -952,6 +1000,22 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     fun selectPlanKind(kind: PlanKind) {
         planKind = kind
         clearConfirmations()
+    }
+
+    fun selectRestorePhase(phase: RestorePhase) {
+        restorePhase = phase
+        clearConfirmations()
+    }
+
+    fun currentRestoreBundle(): RestorePlanBundle? {
+        val pkg = firmware ?: return null
+        return RestorePlanner.build(
+            pkg = pkg,
+            profile = selectedProfile,
+            currentSlot = snapshot?.currentSlot,
+            rebootAfterPhase2 = restoreRebootAfterPhase2,
+            phase2RebootTarget = restorePhase2RebootTarget,
+        )
     }
 
     /** Builds the plan from the current draft. The plan may be invalid; [OperationPlan.problems] says why. */
@@ -965,15 +1029,27 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 }
                 if (rebootAfterFlash && flashes.isNotEmpty()) flashes + OperationStep.Reboot(RebootTarget.NORMAL) else flashes
             }
+            PlanKind.RESTORE -> {
+                val bundle = currentRestoreBundle()
+                if (bundle == null || bundle.blockingProblems.isNotEmpty()) {
+                    emptyList()
+                } else {
+                    when (restorePhase) {
+                        RestorePhase.BOOTLOADER_PHYSICAL -> bundle.phase1Plan.steps
+                        RestorePhase.FASTBOOTD_LOGICAL -> bundle.phase2Plan.steps
+                    }
+                }
+            }
             PlanKind.ERASE -> if (erasePartition.isBlank()) emptyList() else listOf(OperationStep.Erase(erasePartition.trim()))
             PlanKind.UNLOCK -> listOf(OperationStep.Unlock)
             PlanKind.SLOT -> if (slotInput.isBlank()) emptyList() else listOf(OperationStep.SetActiveSlot(slotInput.trim()))
             PlanKind.REBOOT -> listOf(OperationStep.Reboot(rebootTarget))
         }
-        return OperationPlan.create(steps, selectedProfileId, if (planKind == PlanKind.FLASH) pkg?.label else null)
+        val pkgLabel = if (planKind == PlanKind.FLASH || planKind == PlanKind.RESTORE) pkg?.label else null
+        return OperationPlan.create(steps, selectedProfileId, pkgLabel)
     }
 
-    private fun flashPartitions(plan: OperationPlan): Set<String> = plan.steps.filterIsInstance<OperationStep.Flash>().map { it.partition }.toSet()
+    private fun flashPartitions(plan: OperationPlan): Set<String> = plan.touchedFlashPartitions
 
     fun setManualConfirm(on: Boolean, plan: OperationPlan) {
         val product = snapshot?.product
@@ -1025,7 +1101,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             } else {
                 verified
             }
-            val effectivePlan = OperationPlan.create(plan.steps, profile?.id, if (planKind == PlanKind.FLASH) pkg?.label else null)
+            val pkgLabel = if (planKind == PlanKind.FLASH || planKind == PlanKind.RESTORE) pkg?.label else null
+            val effectivePlan = OperationPlan.create(plan.steps, profile?.id, pkgLabel)
             val approvals = approvals(effectivePlan.hash)
             val ctx = SafetyContext(effectivePlan, profile, v, pkg, checksum, approvals)
             val live = LiveState(snap, sessionId, session.isConnected)
@@ -1069,7 +1146,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             } else {
                 verified
             }
-            val effectivePlan = OperationPlan.create(plan.steps, profile?.id, if (planKind == PlanKind.FLASH) pkg?.label else null)
+            val pkgLabel = if (planKind == PlanKind.FLASH || planKind == PlanKind.RESTORE) pkg?.label else null
+            val effectivePlan = OperationPlan.create(plan.steps, profile?.id, pkgLabel)
             val approvals = approvals(effectivePlan.hash)
             effectivePlan.steps.filterIsInstance<OperationStep.Reboot>().lastOrNull()?.let { rb ->
                 val tStatus = transitionCoordinator.beginTransition(
@@ -1131,6 +1209,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private fun describePlanTitle(plan: OperationPlan): String = when {
+        plan.steps.any { it is OperationStep.DeleteLogicalPartition || it is OperationStep.CreateLogicalPartition } ->
+            "Stock Restore Phase 2 (FastbootD: ${plan.steps.count { it is OperationStep.Flash }} logical partition(s))"
+        planKind == PlanKind.RESTORE && plan.steps.any { it is OperationStep.Flash } ->
+            "Stock Restore Phase 1 (Bootloader: ${plan.steps.count { it is OperationStep.Flash }} boot/AVB image(s))"
         plan.steps.any { it is OperationStep.Flash } -> "Flash ${plan.steps.count { it is OperationStep.Flash }} image(s)"
         plan.steps.any { it is OperationStep.Erase } -> "Erase partition"
         plan.steps.any { it is OperationStep.Unlock } -> "Unlock bootloader"

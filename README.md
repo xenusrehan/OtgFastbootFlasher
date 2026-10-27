@@ -1,14 +1,13 @@
 # OTG Fastboot Flasher
 
 An Android tablet app that talks to a **separate Android phone over a USB OTG cable** using the documented Fastboot
-protocol, read-only ADB queries, and a distinct **Recovery / ADB Sideload** workflow (`sideload-host`). It is a
-clean-room project guided by the *observable behaviour* of a Windows "Fastboot Firmware Flasher" utility; no code from
-that program is used (its source was never recovered).
+and FastbootD protocols, read-only ADB queries, a **two-phase Stock ROM Restore planner**, and a distinct
+**Recovery / ADB Sideload** workflow (`sideload-host`). It is a clean-room project guided by the *observable behaviour*
+of a Windows "Fastboot Firmware Flasher" utility; no code from that program is used (its source was never recovered).
 
-> **Safety first.** Flashing, erasing, unlocking, and recovery sideloading are gated by safety policies that cannot be
-> bypassed from the UI. **No device profile is verified out of the box, so every destructive action is disabled until
-> you verify a profile yourself.** Flashing or sideloading the wrong package can permanently brick a phone. Read
-> `KNOWN_LIMITATIONS.md` before use.
+> **Safety first.** Flashing, logical-partition management, erasing, unlocking, and recovery sideloading are gated by
+> safety policies that cannot be bypassed from the UI. Flashing or sideloading the wrong package can permanently brick a
+> phone. Read `KNOWN_LIMITATIONS.md` before use.
 
 ## Verification status (read this first)
 
@@ -16,9 +15,9 @@ This project was written in an environment that could not reach the Android SDK 
 
 | Part | Status |
 |---|---|
-| `core/` (Fastboot protocol, ADB & `sideload-host` protocol, transition coordinator, safety policies, firmware & recovery ROM ZIP inspection, operation & sideload engines) | **Unit and protocol tests written** (`AdbSideloadProtocolTest`, `RecoveryZipInspectorTest`, `DeviceTransitionCoordinatorTest`, `SideloadSafetyAndWorkflowTest`, plus existing Fastboot/Payload tests) |
-| `app/` (USB host, SAF import, Compose UI including `SideloadScreen`, view model) | **Written in offline environment.** Run `./gradlew :core:test :app:assembleDebug` in CI or Android Studio. |
-| Real-device behaviour (USB, permissions, Fastboot/Fastbootd/Recovery transitions, flashing, ADB sideload) | **Not verified on physical hardware here.** Verify the whole workflow against a test device before claiming real-device support. |
+| `core/` (Fastboot & FastbootD logical-partition protocol, ADB & `sideload-host` protocol, transition coordinator, safety policies, firmware & on-demand `payload.bin` staging, `RestorePlanner`, operation & sideload engines) | **Unit and protocol tests written** (`RestorePlannerAndLogicalPartitionTest`, `PayloadBinExtractorTest`, `AdbSideloadProtocolTest`, `RecoveryZipInspectorTest`, `DeviceTransitionCoordinatorTest`, `SideloadSafetyAndWorkflowTest`, `OperationEngineSafetyTest`, `SafetyPolicyTest`, `SparseFlashTest`) |
+| `app/` (USB host, single-pass SAF `payload.bin` import, Compose UI including Stock Restore & `SideloadScreen`, view model) | **Written in offline environment.** Run `./gradlew :core:test :app:assembleDebug` in CI or Android Studio. |
+| Real-device behaviour (USB, permissions, Fastboot/Fastbootd/Recovery transitions, flashing, ADB sideload) | **Partially tested on physical hardware by the project owner (recovery image flash succeeded in 0.3.3); full two-phase stock restore not yet run on a real phone.** |
 
 Nothing in this repository claims a build, test run or real-device verification that did not happen.
 
@@ -26,8 +25,8 @@ Nothing in this repository claims a build, test run or real-device verification 
 
 ### Option A: GitHub Actions (no local tools)
 1. Push this folder to a GitHub repository.
-2. Open **Actions → Build and test**. It runs the core tests, then builds the debug APK and uploads it with a `SHA256SUMS.txt`.
-3. Download the artifact, install on the tablet (allow installs from your file manager), and verify the checksum.
+2. Open **Actions → Build and test**. It runs the core tests, then builds the debug and signed release APKs and publishes the `builds` release.
+3. Download the artifact or release APK, install on the tablet, and verify the checksum.
 
 ### Option B: Android Studio
 Open this folder, let Gradle sync, run the `app` configuration. Requires JDK 17 and the Android SDK (API 35).
@@ -51,8 +50,7 @@ The installed id is configurable before first release: `./gradlew assembleDebug 
 ### Signed release
 Provide a keystore through `-Potg.keystore`, `-Potg.keystorePassword`, `-Potg.keyAlias`, `-Potg.keyPassword`
 (or `OTG_KEYSTORE`, `OTG_KEYSTORE_PASSWORD`, `OTG_KEY_ALIAS`, `OTG_KEY_PASSWORD`). Without them the release APK is
-**unsigned and not installable**. No keys are stored in this repository. The workflow's release job runs only on manual
-dispatch and only if signing secrets exist.
+**unsigned and not installable**. No keys are stored in this repository.
 
 ## Supported platforms
 - Android 8.0 (API 26) or newer tablet/phone **with USB host (OTG) support**; all CPU architectures (pure Kotlin/Java, no native code).
@@ -64,51 +62,46 @@ dispatch and only if signing secrets exist.
 ```
 core/   plain Kotlin/JVM, no Android dependency, unit-tested against fake Fastboot and ADB/Sideload devices
   transport/   BulkTransport interface (+ exceptions): the only thing the app must implement for USB
-  fastboot/    response parser, FastbootClient (strict protocol), identity reader
-  device/      DeviceSnapshot, DeviceProfile (+ strict parser), PartitionClasses, DeviceTransitionCoordinator
-  firmware/    ZIP inspection, SHA-256, manifests, FirmwareLoader, PayloadBinExtractor, RecoveryZipLoader
+  fastboot/    response parser, FastbootClient (strict protocol + logical partitions), identity reader
+  device/      DeviceSnapshot, DeviceProfile (+ strict parser), PartitionClasses, DeviceTransitionCoordinator, ProfileMatcher
+  firmware/    ZIP inspection, SHA-256, manifests, FirmwareLoader, PayloadBinExtractor, PayloadPartitionImageSource, RecoveryZipLoader
   safety/      SafetyPolicy, SideloadSafetyPolicy, IdentityVerifier, models   <- the gatekeepers
-  operations/  OperationPlan, OperationEngine, SideloadEngine, reports, state machine
+  operations/  OperationPlan, RestorePlanner, OperationEngine, SideloadEngine, reports, state machine
   adb/         ADB framing, AUTH + RSA key, AdbClient, RecoveryIdentityReader, AdbSideloadClient
   usb/         descriptor-based interface selection
+  update/      in-app GitHub release update checker
   logging/     redaction + in-memory log
-app/    Android: USB host, SAF import, Compose UI (including Recovery / Sideload screen), view model
+app/    Android: USB host, SAF import, Compose UI (including Stock Restore and Recovery / Sideload screens), view model
 profiles/ device compatibility profiles bundled as assets
 ```
 See `docs/SAFETY_ARCHITECTURE.md` for how the safety rules are enforced in code, `docs/DEVICE_PROFILES.md` for the profile
 format, `docs/TESTING.md` for the test map, `KNOWN_LIMITATIONS.md` and `SUPPORTED_DEVICES.md`.
 
+## Two-phase Stock ROM Restore & On-Demand `payload.bin` Staging (0.5.0)
+
+1. **Single-pass ZIP `payload.bin` streaming & on-demand single-partition staging**:
+   - Selecting an OTA `.zip` on the **Firmware selection** screen streams `payload.bin` directly out of the document URI
+     without copying the outer `.zip` into app cache, while computing the outer `.zip` SHA-256 in the same pass.
+   - Partition images are **not** extracted all at once: `PayloadPartitionImageSource` stages at most **one** partition
+     `.img` file at a time right before its flash step and evicts it immediately after the step completes.
+2. **Two-phase Stock Restore Planner (`RestorePlanner`, `PlanKind.RESTORE`)**:
+   - **Current slot only**: Binds every target partition to the connected phone's reported `current-slot` (`a` or `b`)
+     and skips critical bootloader/modem partitions (`abl`, `xbl`, `tz`, `modem`, etc.) by default.
+   - **Phase 1 (Boot & AVB -> FastbootD)**: Flashes allowlisted physical boot, AVB, and recovery images (`vbmeta*`,
+     `dtbo`, `boot`, `init_boot`, `vendor_boot`, `recovery`) to the active slot and ends with `reboot-fastboot`.
+   - **Phase 2 (FastbootD Logical Partitions)**: Requires verified `FastbootD` mode (`is-userspace: yes`). First deletes
+     existing target-slot logical partitions (`delete-logical-partition`), then creates each target-slot logical
+     partition at its exact byte size (`create-logical-partition`), and then flashes each logical partition one at a time.
+
 ## Recovery / ADB Sideload feature
 
 The **Recovery / Sideload** workflow (`SideloadScreen`, `RecoveryIdentityReader`, `RecoveryZipLoader`,
 `AdbSideloadClient`, `DeviceTransitionCoordinator`, `SideloadSafetyPolicy`, `SideloadEngine`) provides:
-1. **Connected device & recovery state detection and verification**: Detects `sideload::`, `recovery::`, `rescue::`, and
-   `device::` states from the ADB `CNXN` handshake and read-only `ro.*` properties, cross-checking consistency and
-   matching against a verified `DeviceProfile` (`allow-sideload: true`).
-2. **Recovery-flashable ROM ZIP selection & SHA-256**: Inspects recovery ROM ZIPs (`AB_PAYLOAD_OTA` with `payload.bin`
-   and `META-INF/com/android/metadata`, or `UPDATER_SCRIPT_ROM` with `META-INF/com/google/android/updater-script` and
-   `update-binary`), verifies metadata CRC-32s, and streams the full archive to compute its **SHA-256**.
-3. **ADB Sideload transport & protocol (`sideload-host:<size>:<block_size>`)**: Serves random-access 64 KiB blocks as
-   requested by recovery's `fuse_sideload` driver, chunks `WRTE` payloads to the negotiated `maxPayload`, reports live
-   block/byte transfer progress, handles mid-transfer cancellation (`CLSE`), and parses recovery responses (`DONEDONE`,
-   `FAILFAIL`, `FAIL:...`, `INFO:...`, `UI_PRINT:...`).
-4. **Disconnect/reconnect transition tracking across Fastboot, Fastbootd, and Recovery**: `DeviceTransitionCoordinator`
-   tracks expected mode changes (`reboot-fastboot`, `reboot-recovery`, `reboot:sideload`), invalidates prior session
-   verifications on disconnect, requires a strictly advancing session ID on reconnect, and detects physical device swaps
-   or unexpected modes.
-5. **Strict compatibility & package-type gating**: `SideloadSafetyPolicy` blocks sideloading when the selected ZIP is a
-   Fastboot `.img` archive or unrecognized archive, when the package lacks target device declarations (`pre-device` or
-   `updater-script` asserts), when an incremental OTA's `pre-build` cannot be verified, or when the device is not in
-   verified `sideload` state.
-6. **Automated protocol tests & hardware verification notice**: Covered by automated protocol and workflow tests against
-   `FakeAdbDevice` and `FakeFastbootDevice`. **Verify the whole workflow against a physical test device before claiming
-   real-device support.**
-
-## OTA `payload.bin` import (development feature)
-
-When importing a ZIP on the Fastboot **Firmware selection** screen that contains exactly one `payload.bin`, the importer
-can reconstruct partition image files into app-private cache for Fastboot flashing. For streaming a whole recovery-flashable
-OTA/ROM ZIP to recovery over `adb sideload`, use the **Recovery / Sideload** screen instead.
+1. **Connected device & recovery state detection and verification**.
+2. **Recovery-flashable ROM ZIP selection & SHA-256**.
+3. **ADB Sideload transport & protocol (`sideload-host:<size>:<block_size>`)**.
+4. **Disconnect/reconnect transition tracking across Fastboot, Fastbootd, and Recovery**.
+5. **Strict compatibility & package-type gating**.
 
 ## Privacy
 The manifest declares the INTERNET permission for one purpose only: asking GitHub whether a newer build exists (`docs/UPDATES.md`). That single request sends no device identifier, firmware content or log, and `UpdateRepository.kt` is the only network code in the app.

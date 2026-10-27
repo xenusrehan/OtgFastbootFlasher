@@ -19,6 +19,8 @@ class FakeFastbootDevice(vars: Map<String, String> = DEFAULT_VARS) : BulkTranspo
     val flashed = mutableMapOf<String, ByteArray>()
     /** Every successful flash, in order: partition and the bytes of that download (for multi-piece flashes). */
     val flashLog = mutableListOf<Pair<String, ByteArray>>()
+    /** Logical partition name -> current size in bytes inside simulated `super`. */
+    val logicalPartitions = mutableMapOf<String, Long>()
     /** Fail every `flash:` command from this 0-based count onwards (-1 = never). */
     var failFlashFromCount: Int = -1
     /** Drop off the bus right after answering the n-th (0-based) successful `flash:` command (-1 = never). */
@@ -30,6 +32,9 @@ class FakeFastbootDevice(vars: Map<String, String> = DEFAULT_VARS) : BulkTranspo
     var failErase: String? = null
     var failUnlock: String? = null
     var failReboot: String? = null
+    var failLogicalCommand: String? = null
+    /** When true, `delete-logical-partition:<name>` replies FAIL "Could not find partition" if `<name>` is not in [logicalPartitions]. */
+    var failDeleteWhenMissingLogicalPartition = false
     /** `flashing unlock` answers OKAY but the device keeps reporting `unlocked: no`. */
     var unlockDoesNotTakeEffect = false
     /** Disconnect when a command starting with this prefix arrives (before answering). */
@@ -133,6 +138,48 @@ class FakeFastbootDevice(vars: Map<String, String> = DEFAULT_VARS) : BulkTranspo
                 }
                 downloaded = null
             }
+            cmd.startsWith("delete-logical-partition:") -> {
+                val part = cmd.removePrefix("delete-logical-partition:")
+                when {
+                    failLogicalCommand != null -> reply("FAIL$failLogicalCommand")
+                    failDeleteWhenMissingLogicalPartition && part !in logicalPartitions ->
+                        reply("FAILCould not find partition: $part")
+                    else -> {
+                        logicalPartitions.remove(part)
+                        reply("OKAY")
+                    }
+                }
+            }
+            cmd.startsWith("create-logical-partition:") -> {
+                val rest = cmd.removePrefix("create-logical-partition:")
+                val idx = rest.lastIndexOf(':')
+                val part = if (idx > 0) rest.substring(0, idx) else rest
+                val size = if (idx > 0) rest.substring(idx + 1).toLongOrNull() ?: -1L else -1L
+                when {
+                    failLogicalCommand != null -> reply("FAIL$failLogicalCommand")
+                    size <= 0L -> reply("FAILinvalid size")
+                    part in logicalPartitions -> reply("FAILPartition $part already exists")
+                    else -> {
+                        logicalPartitions[part] = size
+                        reply("OKAY")
+                    }
+                }
+            }
+            cmd.startsWith("resize-logical-partition:") -> {
+                val rest = cmd.removePrefix("resize-logical-partition:")
+                val idx = rest.lastIndexOf(':')
+                val part = if (idx > 0) rest.substring(0, idx) else rest
+                val size = if (idx > 0) rest.substring(idx + 1).toLongOrNull() ?: -1L else -1L
+                when {
+                    failLogicalCommand != null -> reply("FAIL$failLogicalCommand")
+                    size < 0L -> reply("FAILinvalid size")
+                    part !in logicalPartitions -> reply("FAILCould not find partition: $part")
+                    else -> {
+                        logicalPartitions[part] = size
+                        reply("OKAY")
+                    }
+                }
+            }
             cmd.startsWith("erase:") -> if (failErase != null) reply("FAIL$failErase") else reply("OKAY")
             cmd == "flashing unlock" -> when {
                 failUnlock != null -> reply("FAIL$failUnlock")
@@ -150,7 +197,16 @@ class FakeFastbootDevice(vars: Map<String, String> = DEFAULT_VARS) : BulkTranspo
     }
 
     val destructiveCommands: List<String>
-        get() = commands.filter { it.startsWith("download:") || it.startsWith("flash:") || it.startsWith("erase:") || it == "flashing unlock" || it.startsWith("set_active:") }
+        get() = commands.filter {
+            it.startsWith("download:") ||
+                it.startsWith("flash:") ||
+                it.startsWith("delete-logical-partition:") ||
+                it.startsWith("create-logical-partition:") ||
+                it.startsWith("resize-logical-partition:") ||
+                it.startsWith("erase:") ||
+                it == "flashing unlock" ||
+                it.startsWith("set_active:")
+        }
 
     companion object {
         val DEFAULT_VARS = mapOf(

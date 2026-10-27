@@ -3,11 +3,12 @@
 The rules live in code paths the UI cannot skip, not in dialogs.
 
 1. **Compile-time isolation.** The destructive `FastbootClient` methods (`flash`, `erase`, `unlock`, `set_active`,
-   `download`) and `AdbSideloadClient.sideloadUnchecked` are `internal` to the `core` module. The app module cannot call
-   them. The only callers are `OperationEngine` and `SideloadEngine` (tests check this by scanning the sources).
-2. **Gatekeepers.** `SafetyPolicy` (for Fastboot) and `SideloadSafetyPolicy` (for Recovery / ADB Sideload) are final
-   classes with no public constructors and no interfaces to implement. The engines call them immediately before every
-   destructive step.
+   `download`, `delete-logical-partition`, `create-logical-partition`, `resize-logical-partition`) and
+   `AdbSideloadClient.sideloadUnchecked` are `internal` to the `core` module. The app module cannot call them. The only
+   callers are `OperationEngine` and `SideloadEngine` (tests check this by scanning the sources).
+2. **Gatekeepers.** `SafetyPolicy` (for Fastboot and FastbootD) and `SideloadSafetyPolicy` (for Recovery / ADB Sideload)
+   are final classes with no public constructors and no interfaces to implement. The engines call them immediately before
+   every destructive step.
 3. **Fresh evidence.** Before each destructive step the engine re-reads the identity/state from the device. The policy
    compares it with the earlier verification, with the connection session, and with the profile.
 4. **Verification is not connection.** `IdentityVerifier` needs a consistent reading, a known Fastboot sub-mode (or
@@ -17,13 +18,17 @@ The rules live in code paths the UI cannot skip, not in dialogs.
 5. **Confirmations only add requirements.** User confirmations (plan, manual target and partitions, erase, backup,
    unlock-for-this-device, sideload target) are captured at the moment they are given and bound to the exact plan hash /
    product. They can never override a failed check.
-6. **Plans and package types are constrained.** One kind of destructive action per plan, no duplicates, a reboot only as
-   the last step, no generic erase-all. For Recovery / ADB Sideload, `SideloadSafetyPolicy` blocks execution if the
-   selected ZIP is a Fastboot `.img` archive or unrecognized ZIP, if the package lacks sufficient compatibility evidence
-   (`META-INF/com/android/metadata` `pre-device` or `updater-script` device assertion), or if incremental `pre-build`
-   requirements cannot be verified.
+6. **Plans, logical partitions, and package types are constrained.** One kind of destructive category per plan, no
+   duplicates, a reboot only as the last step, no generic erase-all, and strict ordering when logical partitions are
+   deleted, created/resized, and flashed. Logical partition operations (`delete-logical-partition`,
+   `create-logical-partition`, `resize-logical-partition`) and logical partition flashes inside `super` are permitted
+   ONLY when the device is in userspace `FastbootD` mode (`is-userspace: yes`). For Recovery / ADB Sideload,
+   `SideloadSafetyPolicy` blocks execution if the selected ZIP is a Fastboot `.img` archive or unrecognized ZIP, if the
+   package lacks sufficient compatibility evidence (`META-INF/com/android/metadata` `pre-device` or `updater-script`
+   device assertion), or if incremental `pre-build` requirements cannot be verified.
 7. **Image and ROM ZIP integrity.** ZIP entries are CRC- and size-checked (the JDK does not do this itself), hashed with
-   SHA-256, re-read and re-hashed immediately before sending, and compared with the confirmed plan.
+   SHA-256, re-read and re-hashed immediately before sending, and compared with the confirmed plan. For `payload.bin`
+   packages, partitions are staged one at a time on demand, hashed before sending, and evicted immediately afterwards.
 8. **Truthful results.** A step is `SUCCEEDED` only after the device answered `OKAY` (with a passing post-check) or
    `DONEDONE` (in recovery sideload). A drop after the command was sent is `UNCONFIRMED`.
 9. **Cancellation.** Possible only before the destructive command is sent (or before all sideload blocks are committed);

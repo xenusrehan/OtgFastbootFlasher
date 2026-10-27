@@ -9,6 +9,7 @@ import com.example.otgfastbootflasher.core.fastboot.FastbootIdentityReader
 import com.example.otgfastbootflasher.core.fastboot.FastbootProtocolException
 import com.example.otgfastbootflasher.core.fastboot.FastbootResult
 import com.example.otgfastbootflasher.core.firmware.AndroidSparse
+import com.example.otgfastbootflasher.core.firmware.PayloadPartitionImageSource
 import com.example.otgfastbootflasher.core.firmware.Sha256
 import com.example.otgfastbootflasher.core.firmware.SparseFormatException
 import com.example.otgfastbootflasher.core.logging.OperationLog
@@ -187,40 +188,56 @@ class OperationEngine(
                 is OperationStep.Flash -> {
                     val image = ctx.pkg?.image(step.imageName)
                         ?: return StepOutcome(step, StepStatus.BLOCKED, "Refused: image not in package")
-                    // 3. Re-read and re-hash the image right before sending it.
-                    listener.onPhase(index, "Verifying image ${image.name}")
-                    val (hash, bytes) = try {
-                        image.source.open().use { Sha256.digest(it) { d -> listener.onProgress(index, d, step.imageSize) } }
-                    } catch (e: IOException) {
-                        return StepOutcome(step, StepStatus.BLOCKED, "Refused: image cannot be read: ${e.message}",
-                            violations = listOf(Violation(ViolationCode.IMAGE_CORRUPT, "Image cannot be read: ${e.message}")))
-                    }
-                    if (hash != step.imageSha256 || bytes != step.imageSize) {
-                        return StepOutcome(step, StepStatus.BLOCKED, "Refused: the image changed since it was verified",
-                            violations = listOf(Violation(ViolationCode.IMAGE_CHANGED, "Image content differs from the confirmed plan")))
-                    }
-                    if (cancel.isCancelled()) return StepOutcome(step, StepStatus.CANCELLED, "Cancelled before sending; nothing was written")
-                    val maxDownload = live?.maxDownloadSize ?: verified.snapshot.maxDownloadSize
-                    if (maxDownload != null && step.imageSize > maxDownload) {
-                        // The policy has already checked that the profile allows pieces. Plan them BEFORE anything is sent.
-                        listener.onPhase(index, "Planning how to send ${image.name} in pieces")
-                        val plan = try {
-                            AndroidSparse.plan(image.source, maxDownload)
-                        } catch (e: SparseFormatException) {
-                            return StepOutcome(step, StepStatus.BLOCKED, "Refused: this image cannot be split safely: ${e.message}",
-                                violations = listOf(Violation(ViolationCode.IMAGE_TOO_LARGE, "Image cannot be split into pieces: ${e.message}")))
+                    try {
+                        // 3. Re-read and re-hash the image right before sending it (for payload.bin sources, this stages only this partition).
+                        listener.onPhase(index, "Verifying image ${image.name}")
+                        val (hash, bytes) = try {
+                            image.source.open().use { Sha256.digest(it) { d -> listener.onProgress(index, d, step.imageSize) } }
                         } catch (e: IOException) {
                             return StepOutcome(step, StepStatus.BLOCKED, "Refused: image cannot be read: ${e.message}",
                                 violations = listOf(Violation(ViolationCode.IMAGE_CORRUPT, "Image cannot be read: ${e.message}")))
                         }
+                        if (hash != step.imageSha256 || bytes != step.imageSize) {
+                            return StepOutcome(step, StepStatus.BLOCKED, "Refused: the image changed since it was verified",
+                                violations = listOf(Violation(ViolationCode.IMAGE_CHANGED, "Image content differs from the confirmed plan")))
+                        }
                         if (cancel.isCancelled()) return StepOutcome(step, StepStatus.CANCELLED, "Cancelled before sending; nothing was written")
-                        listener.onPhase(index, "Sending ${image.name} to partition '${step.partition}' in ${plan.pieces.size} pieces")
-                        log?.add("Chunked flash of '${step.partition}': ${plan.pieces.size} pieces, ${plan.totalBytes} bytes in total")
-                        image.source.open().use { client.flashSparseUnchecked(step.partition, plan, it, cancel, fbListener) }
-                    } else {
-                        listener.onPhase(index, "Sending image to partition '${step.partition}'")
-                        image.source.open().use { client.flashUnchecked(step.partition, step.imageSize, it, cancel, fbListener) }
+                        val maxDownload = live?.maxDownloadSize ?: verified.snapshot.maxDownloadSize
+                        if (maxDownload != null && step.imageSize > maxDownload) {
+                            // The policy has already checked that the profile allows pieces. Plan them BEFORE anything is sent.
+                            listener.onPhase(index, "Planning how to send ${image.name} in pieces")
+                            val plan = try {
+                                AndroidSparse.plan(image.source, maxDownload)
+                            } catch (e: SparseFormatException) {
+                                return StepOutcome(step, StepStatus.BLOCKED, "Refused: this image cannot be split safely: ${e.message}",
+                                    violations = listOf(Violation(ViolationCode.IMAGE_TOO_LARGE, "Image cannot be split into pieces: ${e.message}")))
+                            } catch (e: IOException) {
+                                return StepOutcome(step, StepStatus.BLOCKED, "Refused: image cannot be read: ${e.message}",
+                                    violations = listOf(Violation(ViolationCode.IMAGE_CORRUPT, "Image cannot be read: ${e.message}")))
+                            }
+                            if (cancel.isCancelled()) return StepOutcome(step, StepStatus.CANCELLED, "Cancelled before sending; nothing was written")
+                            listener.onPhase(index, "Sending ${image.name} to partition '${step.partition}' in ${plan.pieces.size} pieces")
+                            log?.add("Chunked flash of '${step.partition}': ${plan.pieces.size} pieces, ${plan.totalBytes} bytes in total")
+                            image.source.open().use { client.flashSparseUnchecked(step.partition, plan, it, cancel, fbListener) }
+                        } else {
+                            listener.onPhase(index, "Sending image to partition '${step.partition}'")
+                            image.source.open().use { client.flashUnchecked(step.partition, step.imageSize, it, cancel, fbListener) }
+                        }
+                    } finally {
+                        (image.source as? PayloadPartitionImageSource)?.evictStaged()
                     }
+                }
+                is OperationStep.DeleteLogicalPartition -> {
+                    listener.onPhase(index, "Deleting logical partition '${step.partition}'")
+                    client.deleteLogicalPartitionUnchecked(step.partition, fbListener)
+                }
+                is OperationStep.CreateLogicalPartition -> {
+                    listener.onPhase(index, "Creating logical partition '${step.partition}' (${step.sizeBytes} bytes)")
+                    client.createLogicalPartitionUnchecked(step.partition, step.sizeBytes, fbListener)
+                }
+                is OperationStep.ResizeLogicalPartition -> {
+                    listener.onPhase(index, "Resizing logical partition '${step.partition}' (${step.sizeBytes} bytes)")
+                    client.resizeLogicalPartitionUnchecked(step.partition, step.sizeBytes, fbListener)
                 }
                 is OperationStep.Erase -> {
                     listener.onPhase(index, "Erasing '${step.partition}'")
@@ -282,6 +299,12 @@ class OperationEngine(
                 else StepOutcome(step, StepStatus.UNCONFIRMED, "The device acknowledged the command but reports slot '${after.currentSlot}'", infos)
             is OperationStep.Flash ->
                 StepOutcome(step, StepStatus.SUCCEEDED, "Device acknowledged the flash (OKAY) and is still the verified device. Fastboot cannot read the partition back, so the written data itself was not re-checked.", infos)
+            is OperationStep.DeleteLogicalPartition ->
+                StepOutcome(step, StepStatus.SUCCEEDED, "Device acknowledged logical partition delete (${ok.message.ifBlank { "OKAY" }}) and is still the verified device", infos)
+            is OperationStep.CreateLogicalPartition ->
+                StepOutcome(step, StepStatus.SUCCEEDED, "Device acknowledged logical partition create (OKAY) and is still the verified device", infos)
+            is OperationStep.ResizeLogicalPartition ->
+                StepOutcome(step, StepStatus.SUCCEEDED, "Device acknowledged logical partition resize (OKAY) and is still the verified device", infos)
             is OperationStep.Erase ->
                 StepOutcome(step, StepStatus.SUCCEEDED, "Device acknowledged the erase (OKAY) and is still the verified device", infos)
             is OperationStep.Reboot -> StepOutcome(step, StepStatus.SUCCEEDED, "OK", infos)

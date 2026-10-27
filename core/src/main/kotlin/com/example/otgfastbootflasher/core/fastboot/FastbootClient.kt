@@ -37,9 +37,10 @@ sealed class FastbootResult {
  * A strict, dependency-free implementation of the documented Fastboot host protocol.
  *
  * SAFETY DESIGN: the public API of this class is read-only plus reboots. Destructive operations
- * (flash, erase, unlock, set-active) are `internal`, so code outside this module (the Android app, UI)
- * cannot reach them at compile time; the only caller is [com.example.otgfastbootflasher.core.operations.OperationEngine],
- * which runs [com.example.otgfastbootflasher.core.safety.SafetyPolicy] immediately beforehand.
+ * (flash, erase, unlock, set-active, logical partition create/delete/resize) are `internal`, so code outside this
+ * module (the Android app, UI) cannot reach them at compile time; the only caller is
+ * [com.example.otgfastbootflasher.core.operations.OperationEngine], which runs
+ * [com.example.otgfastbootflasher.core.safety.SafetyPolicy] immediately beforehand.
  *
  * Not thread-safe: use one instance from one thread at a time.
  */
@@ -149,6 +150,35 @@ class FastbootClient(
         requirePartitionName(partition)
         listener.onPointOfNoReturn()
         return execute("erase:$partition", config.longCommandTimeoutMs, listener)
+    }
+
+    internal fun deleteLogicalPartitionUnchecked(partition: String, listener: FastbootActivityListener): FastbootResult {
+        requirePartitionName(partition)
+        listener.onPointOfNoReturn()
+        val res = execute("delete-logical-partition:$partition", config.longCommandTimeoutMs, listener)
+        if (res is FastbootResult.Failed && isMissingLogicalPartitionError(res.message)) {
+            return FastbootResult.Okay("logical partition was already absent", res.infos)
+        }
+        return res
+    }
+
+    internal fun createLogicalPartitionUnchecked(partition: String, sizeBytes: Long, listener: FastbootActivityListener): FastbootResult {
+        requirePartitionName(partition)
+        require(sizeBytes > 0) { "Logical partition size must be positive" }
+        listener.onPointOfNoReturn()
+        return execute("create-logical-partition:$partition:$sizeBytes", config.longCommandTimeoutMs, listener)
+    }
+
+    internal fun resizeLogicalPartitionUnchecked(partition: String, sizeBytes: Long, listener: FastbootActivityListener): FastbootResult {
+        requirePartitionName(partition)
+        require(sizeBytes >= 0) { "Logical partition size must not be negative" }
+        listener.onPointOfNoReturn()
+        return execute("resize-logical-partition:$partition:$sizeBytes", config.longCommandTimeoutMs, listener)
+    }
+
+    private fun isMissingLogicalPartitionError(message: String): Boolean {
+        val m = message.lowercase()
+        return m.contains("not found") || m.contains("does not exist") || m.contains("could not find partition") || m.contains("no such partition")
     }
 
     internal fun unlockUnchecked(listener: FastbootActivityListener): FastbootResult {
