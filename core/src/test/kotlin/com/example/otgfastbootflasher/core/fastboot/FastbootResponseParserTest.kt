@@ -2,6 +2,7 @@ package com.example.otgfastbootflasher.core.fastboot
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FastbootResponseParserTest {
@@ -20,6 +21,19 @@ class FastbootResponseParserTest {
     @Test fun parsesDataLengthAsHex() {
         assertEquals(FastbootResponse.Data(0x1000), parse("DATA00001000"))
         assertEquals(FastbootResponse.Data(0xFFFFFFFFL), parse("DATAffffffff"))
+    }
+
+    @Test fun dataWithTrailingPaddingIsAccepted() {
+        val padded = "DATA06400000".toByteArray(Charsets.US_ASCII) + ByteArray(4)
+        assertEquals(FastbootResponse.Data(0x06400000), FastbootResponseParser.parse(padded, padded.size))
+        val spaced = "DATA00001000  ".toByteArray(Charsets.US_ASCII)
+        assertEquals(FastbootResponse.Data(0x1000), FastbootResponseParser.parse(spaced, spaced.size))
+    }
+
+    @Test fun malformedDataErrorShowsTheRawBytes() {
+        val bytes = "DATA123".toByteArray(Charsets.US_ASCII)
+        val e = assertThrows(FastbootProtocolException::class.java) { FastbootResponseParser.parse(bytes, bytes.size) }
+        assertTrue(e.message!!, e.message!!.contains("44 41 54 41 31 32 33"))
     }
 
     @Test fun rejectsMalformedData() {

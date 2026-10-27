@@ -33,10 +33,15 @@ object FastbootResponseParser {
             "OKAY" -> FastbootResponse.Okay(text)
             "FAIL" -> FastbootResponse.Fail(text)
             "DATA" -> {
-                if (length != 12 || !text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
-                    throw FastbootProtocolException("Malformed DATA response")
+                // Exactly 8 hex digits. Trailing NUL/space/newline padding is tolerated because some bootloaders pad
+                // the packet; anything else (wrong digit count, non-hex, leading junk) is still rejected.
+                val digits = text.trimEnd(' ', '\n', '\r')
+                if (digits.length != 8 || !digits.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                    // The raw bytes make the next bug report diagnosable instead of "malformed".
+                    val raw = (0 until minOf(length, 32)).joinToString(" ") { "%02x".format(buffer[it].toInt() and 0xFF) }
+                    throw FastbootProtocolException("Malformed DATA response ($length bytes: $raw)")
                 }
-                FastbootResponse.Data(text.toLong(16))
+                FastbootResponse.Data(digits.toLong(16))
             }
             else -> throw FastbootProtocolException("Unknown response prefix")
         }

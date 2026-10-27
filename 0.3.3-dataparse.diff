@@ -1,0 +1,72 @@
+diff -ruN OtgFastbootFlasher-payload-support/core/src/main/kotlin/com/example/otgfastbootflasher/core/fastboot/FastbootResponse.kt ../final/core/src/main/kotlin/com/example/otgfastbootflasher/core/fastboot/FastbootResponse.kt
+--- OtgFastbootFlasher-payload-support/core/src/main/kotlin/com/example/otgfastbootflasher/core/fastboot/FastbootResponse.kt	2026-10-26 13:28:00.000000000 +0530
++++ ../final/core/src/main/kotlin/com/example/otgfastbootflasher/core/fastboot/FastbootResponse.kt	2026-10-26 22:44:09.229885427 +0530
+@@ -33,10 +33,15 @@
+             "OKAY" -> FastbootResponse.Okay(text)
+             "FAIL" -> FastbootResponse.Fail(text)
+             "DATA" -> {
+-                if (length != 12 || !text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+-                    throw FastbootProtocolException("Malformed DATA response")
++                // Exactly 8 hex digits. Trailing NUL/space/newline padding is tolerated because some bootloaders pad
++                // the packet; anything else (wrong digit count, non-hex, leading junk) is still rejected.
++                val digits = text.trimEnd(' ', '\n', '\r')
++                if (digits.length != 8 || !digits.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
++                    // The raw bytes make the next bug report diagnosable instead of "malformed".
++                    val raw = (0 until minOf(length, 32)).joinToString(" ") { "%02x".format(buffer[it].toInt() and 0xFF) }
++                    throw FastbootProtocolException("Malformed DATA response ($length bytes: $raw)")
+                 }
+-                FastbootResponse.Data(text.toLong(16))
++                FastbootResponse.Data(digits.toLong(16))
+             }
+             else -> throw FastbootProtocolException("Unknown response prefix")
+         }
+diff -ruN OtgFastbootFlasher-payload-support/core/src/test/kotlin/com/example/otgfastbootflasher/core/fastboot/FastbootResponseParserTest.kt ../final/core/src/test/kotlin/com/example/otgfastbootflasher/core/fastboot/FastbootResponseParserTest.kt
+--- OtgFastbootFlasher-payload-support/core/src/test/kotlin/com/example/otgfastbootflasher/core/fastboot/FastbootResponseParserTest.kt	2026-10-26 13:28:00.000000000 +0530
++++ ../final/core/src/test/kotlin/com/example/otgfastbootflasher/core/fastboot/FastbootResponseParserTest.kt	2026-10-27 08:14:47.118900859 +0530
+@@ -2,6 +2,7 @@
+ 
+ import org.junit.Assert.assertEquals
+ import org.junit.Assert.assertThrows
++import org.junit.Assert.assertTrue
+ import org.junit.Test
+ 
+ class FastbootResponseParserTest {
+@@ -22,6 +23,19 @@
+         assertEquals(FastbootResponse.Data(0xFFFFFFFFL), parse("DATAffffffff"))
+     }
+ 
++    @Test fun dataWithTrailingPaddingIsAccepted() {
++        val padded = "DATA06400000".toByteArray(Charsets.US_ASCII) + ByteArray(4)
++        assertEquals(FastbootResponse.Data(0x06400000), FastbootResponseParser.parse(padded, padded.size))
++        val spaced = "DATA00001000  ".toByteArray(Charsets.US_ASCII)
++        assertEquals(FastbootResponse.Data(0x1000), FastbootResponseParser.parse(spaced, spaced.size))
++    }
++
++    @Test fun malformedDataErrorShowsTheRawBytes() {
++        val bytes = "DATA123".toByteArray(Charsets.US_ASCII)
++        val e = assertThrows(FastbootProtocolException::class.java) { FastbootResponseParser.parse(bytes, bytes.size) }
++        assertTrue(e.message!!, e.message!!.contains("44 41 54 41 31 32 33"))
++    }
++
+     @Test fun rejectsMalformedData() {
+         assertThrows(FastbootProtocolException::class.java) { parse("DATA123") }
+         assertThrows(FastbootProtocolException::class.java) { parse("DATAzzzzzzzz") }
+diff -ruN OtgFastbootFlasher-payload-support/version.properties ../final/version.properties
+--- OtgFastbootFlasher-payload-support/version.properties	2026-10-26 13:28:00.000000000 +0530
++++ ../final/version.properties	2026-10-27 08:15:36.574630352 +0530
+@@ -1,11 +1,11 @@
+ # THE one place to change the app version. Everything else follows automatically:
+ #   the APK's versionName/versionCode, the About screen in the app, and the file shown in Android's app info.
+ #
+-# versionName : what people read, e.g. 0.3.2
++# versionName : what people read, e.g. 0.3.3
+ # versionCode : a whole number that must only ever go UP. Android refuses to install an APK whose versionCode is lower
+ #               than the installed one. Raise it by 1 with every release you install.
+ #
+-# GitHub builds append the build number and commit automatically (for example 0.3.2+b60.a1b2c3d), so two builds
++# GitHub builds append the build number and commit automatically (for example 0.3.3+b61.a1b2c3d), so two builds
+ # with the same versionName can still be told apart on the About screen.
+-versionName=0.3.2
+-versionCode=7
++versionName=0.3.3
++versionCode=8
