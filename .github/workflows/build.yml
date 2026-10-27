@@ -116,11 +116,21 @@ jobs:
           name: build-log
           path: ${{ runner.temp }}/build.log
           if-no-files-found: ignore
+      - name: Read version for artifact name
+        id: artifact_version_debug
+        shell: bash
+        run: |
+          version="$(sed -n 's/^versionName=//p' version.properties | head -n 1)"
+          if [[ -z "$version" ]]; then
+            echo "::error::versionName missing"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Upload APK (signed with your persistent key)
         if: steps.signing.outputs.persistent == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: otg-fastboot-flasher-debug
+          name: Debug App Release ${{ steps.artifact_version_debug.outputs.version }}
           path: |
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/apk/debug/SHA256SUMS.txt
@@ -128,7 +138,7 @@ jobs:
         if: steps.signing.outputs.persistent != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: otg-fastboot-flasher-debug-TEMPORARY-KEY
+          name: Debug App Release ${{ steps.artifact_version_debug.outputs.version }} - TEMPORARY KEY
           path: |
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/apk/debug/SHA256SUMS.txt
@@ -213,10 +223,20 @@ jobs:
           name: release-build-log
           path: ${{ runner.temp }}/build.log
           if-no-files-found: ignore
+      - name: Read version for artifact name
+        id: artifact_version_release
+        shell: bash
+        run: |
+          version="$(sed -n 's/^versionName=//p' version.properties | head -n 1)"
+          if [[ -z "$version" ]]; then
+            echo "::error::versionName missing"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: otg-fastboot-flasher-release
+          name: App Release ${{ steps.artifact_version_release.outputs.version }}
           path: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/release/SHA256SUMS.txt
