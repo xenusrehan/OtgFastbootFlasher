@@ -33,7 +33,7 @@ notes: free text
   Fastboot product `pineapple` (the owner states `avalon` and `audi` are community names for regional variants).
   Allows flashing the boot-image-class and dynamic partitions in its allowlist (chunked sparse downloads), erasing `cache`,
   and Recovery ADB Sideload for a recovery reporting `pineapple`, `avalon`, `audi` or this unit's OTA code `OP5E93L1`.
-  It never allows unlock, slot change or critical partitions. `OP5D5BL1` (another variant's OTA code) is deliberately not
+  Unlock and slot change are enabled by the owner but stay confirmation-gated (unlock: backup confirmation plus a device-named confirmation, bootloader mode only, refused if already unlocked; slot change: valid slot only). It never allows critical partitions. `OP5D5BL1` (another variant's OTA code) is deliberately not
   accepted.
 - **Selection, not invention:** `ProfileMatcher` only chooses among loaded profiles by exact match. It keeps your
   current selection if it still matches. If nothing matches, no profile is selected and the identity check reports it.

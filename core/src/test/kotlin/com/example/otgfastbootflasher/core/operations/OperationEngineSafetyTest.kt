@@ -8,6 +8,8 @@ import com.example.otgfastbootflasher.core.firmware.ChecksumState
 import com.example.otgfastbootflasher.core.firmware.FirmwareLoader
 import com.example.otgfastbootflasher.core.logging.OperationLog
 import com.example.otgfastbootflasher.core.safety.Approvals
+import com.example.otgfastbootflasher.core.safety.LiveState
+import com.example.otgfastbootflasher.core.safety.SafetyDecision
 import com.example.otgfastbootflasher.core.safety.IdentityVerdict
 import com.example.otgfastbootflasher.core.safety.IdentityVerifier
 import com.example.otgfastbootflasher.core.safety.SafetyConfig
@@ -96,7 +98,7 @@ class OperationEngineSafetyTest {
 
     private fun nord4Device() = FakeFastbootDevice(FakeFastbootDevice.DEFAULT_VARS + mapOf("product" to "pineapple", "variant" to "CPH2661"))
 
-    @Test fun shippedNord4ProfileIsVerifiedMatchesOnlyPineappleAndGrantsNoDangerousRights() {
+    @Test fun shippedNord4ProfileIsVerifiedMatchesOnlyPineappleAndGrantsNoCriticalPartitions() {
         val p = nord4Profile()
         assertEquals("CPH2661", p.model)
         assertEquals("exact product only, no aliases", setOf("pineapple"), p.fastbootProducts)
@@ -107,9 +109,38 @@ class OperationEngineSafetyTest {
         assertTrue("no critical partition may be flashable: ${p.flashAllowlist}", p.flashAllowlist.none { PartitionClasses.isCritical(it) })
         assertTrue("no critical partition may be erasable: ${p.eraseAllowlist}", p.eraseAllowlist.none { PartitionClasses.isCritical(it) })
         assertTrue(p.criticalPermitted.isEmpty())
-        assertFalse("the bundled profile must never unlock the bootloader", p.allowUnlock)
-        assertFalse("the bundled profile must never change the active slot", p.allowSlotChange)
+        assertTrue("the owner enabled unlock for the bundled profile (it stays confirmation-gated)", p.allowUnlock)
+        assertTrue("the owner enabled slot changes for the bundled profile (they stay gated)", p.allowSlotChange)
         assertFalse("another variant's OTA code must not be accepted", "OP5D5BL1" in p.acceptedSideloadDevices)
+    }
+
+    private fun nord4Eval(step: OperationStep, live: com.example.otgfastbootflasher.core.device.DeviceSnapshot, approvals: (OperationPlan) -> Approvals): SafetyDecision {
+        val profile = nord4Profile()
+        val plan = OperationPlan.create(listOf(step), "nord4", null)
+        val ctx = Fixtures.ctx(plan, profile, Fixtures.verifiedFor(profile, live), null, approvals(plan))
+        return SafetyPolicy.standard().evaluate(step, ctx, LiveState(live, live.sessionId, true))
+    }
+
+    private fun refusedCodes(d: SafetyDecision) = (d as SafetyDecision.Refused).violations.map { it.code }
+
+    @Test fun nord4UnlockIsEnabledButStillRefusedWithoutConfirmationsOrWhenAlreadyUnlocked() {
+        val locked = Fixtures.snapshot(product = "pineapple", variant = "CPH2661", unlocked = false)
+        val unlocked = Fixtures.snapshot(product = "pineapple", variant = "CPH2661", unlocked = true)
+        val confirmed = { p: OperationPlan -> Approvals(confirmedPlanHash = p.hash, unlockBackupConfirmed = true, unlockConfirmedForProduct = "pineapple") }
+        assertEquals(SafetyDecision.Allowed, nord4Eval(OperationStep.Unlock, locked, confirmed))
+        // The phone in this project is already unlocked: the permission changes nothing there.
+        assertTrue(ViolationCode.ALREADY_UNLOCKED in refusedCodes(nord4Eval(OperationStep.Unlock, unlocked, confirmed)))
+        val noConfirm = nord4Eval(OperationStep.Unlock, locked) { Approvals(confirmedPlanHash = it.hash) }
+        assertTrue(ViolationCode.UNLOCK_NOT_CONFIRMED in refusedCodes(noConfirm))
+        val wrongDevice = nord4Eval(OperationStep.Unlock, locked) { Approvals(confirmedPlanHash = it.hash, unlockBackupConfirmed = true, unlockConfirmedForProduct = "other") }
+        assertTrue(ViolationCode.UNLOCK_NOT_CONFIRMED in refusedCodes(wrongDevice))
+    }
+
+    @Test fun nord4SlotChangeIsEnabledButOnlyForARealSlot() {
+        val live = Fixtures.snapshot(product = "pineapple", variant = "CPH2661")
+        val plain = { p: OperationPlan -> Approvals(confirmedPlanHash = p.hash) }
+        assertEquals(SafetyDecision.Allowed, nord4Eval(OperationStep.SetActiveSlot("b"), live, plain))
+        assertTrue(ViolationCode.SLOT_INVALID in refusedCodes(nord4Eval(OperationStep.SetActiveSlot("c"), live, plain)))
     }
 
     @Test fun nord4ReportingPineappleIsRecognisedAndVerifiedWithoutImportingAnything() {
@@ -171,7 +202,7 @@ class OperationEngineSafetyTest {
         assertTrue("nothing destructive may reach the phone: ${device.commands}", device.destructiveCommands.isEmpty())
     }
 
-    @Test fun nord4ProfileBlocksUnlockSlotChangeCriticalFlashAndMiscEraseEvenForAVerifiedMatchingPhone() {
+    @Test fun nord4ProfileBlocksCriticalFlashAndMiscEraseEvenForAVerifiedMatchingPhone() {
         val device = nord4Device()
         val rig = Fixtures.rig(device)
         val p = nord4Profile()
@@ -182,7 +213,6 @@ class OperationEngineSafetyTest {
             Fixtures.flashPlan(pkg, partition = "userdata"),
             OperationPlan.create(listOf(OperationStep.Erase("misc")), p.id, null),
             OperationPlan.create(listOf(OperationStep.Erase("userdata")), p.id, null),
-            OperationPlan.create(listOf(OperationStep.Unlock), p.id, null),
         )
         for (plan in plans) {
             val approvals = Approvals(plan.hash, setOf("misc", "userdata", "modem"), true, "pineapple", "pineapple", setOf("modem", "userdata"))
@@ -190,6 +220,18 @@ class OperationEngineSafetyTest {
             assertEquals(plan.describe().toString(), OverallStatus.BLOCKED, report.overall)
             rig.engine.reset()
         }
+        assertTrue("nothing destructive may reach the phone: ${device.commands}", device.destructiveCommands.isEmpty())
+    }
+
+    @Test fun nord4UnlockOnAnAlreadyUnlockedPhoneIsBlockedAndNothingIsSent() {
+        val device = FakeFastbootDevice(FakeFastbootDevice.DEFAULT_VARS + mapOf("product" to "pineapple", "variant" to "CPH2661", "unlocked" to "yes"))
+        val rig = Fixtures.rig(device)
+        val p = nord4Profile()
+        val verified = Fixtures.verify(rig, p)
+        val plan = OperationPlan.create(listOf(OperationStep.Unlock), p.id, null)
+        val approvals = Approvals(confirmedPlanHash = plan.hash, unlockBackupConfirmed = true, unlockConfirmedForProduct = "pineapple")
+        val report = rig.engine.execute(Fixtures.ctx(plan, p, verified, null, approvals), noCancel())
+        assertEquals(OverallStatus.BLOCKED, report.overall)
         assertTrue("nothing destructive may reach the phone: ${device.commands}", device.destructiveCommands.isEmpty())
     }
 
