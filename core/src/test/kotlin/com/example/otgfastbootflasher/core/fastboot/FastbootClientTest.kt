@@ -23,6 +23,32 @@ class FastbootClientTest {
         assertNull(c.getVar("no-such-variable"))
     }
 
+    @Test fun getVarAllAcceptsLongFastbootdLines() {
+        val long = "f".repeat(150)
+        val dev = FakeFastbootDevice(FakeFastbootDevice.DEFAULT_VARS + ("system-fingerprint" to long))
+        val all = client(dev).getVarAll().toMap()
+        assertEquals(long, all["system-fingerprint"])
+        assertEquals("testprod", all["product"])
+    }
+
+    @Test fun anOversizeGetVarAllLineFailsButTheNextCommandStillWorks() {
+        // Without draining, the rest of the abandoned reply would be read as the answer to the next command (or, on a
+        // real FastbootD, would block it from reading commands at all).
+        val dev = FakeFastbootDevice(FakeFastbootDevice.DEFAULT_VARS + ("zz-too-long" to "z".repeat(400)))
+        val c = client(dev)
+        val e = assertThrows(FastbootProtocolException::class.java) { c.getVarAll() }
+        assertTrue(e.message!!, e.message!!.startsWith("getvar:all: Response too long"))
+        assertEquals("testprod", c.getVar("product"))
+        assertEquals("BL-1.0", c.getVar("version-bootloader"))
+    }
+
+    @Test fun anOversizeSingleGetVarAnswerIsDrainedToo() {
+        val dev = FakeFastbootDevice(FakeFastbootDevice.DEFAULT_VARS + ("big" to "b".repeat(400)))
+        val c = client(dev)
+        assertThrows(FastbootProtocolException::class.java) { c.getVar("big") }
+        assertEquals("testprod", c.getVar("product"))
+    }
+
     @Test fun getVarRejectsUnsafeNames() {
         val c = client(FakeFastbootDevice())
         assertThrows(IllegalArgumentException::class.java) { c.getVar("product;reboot") }

@@ -46,11 +46,25 @@ class FastbootResponseParserTest {
         assertThrows(FastbootProtocolException::class.java) { parse("WHAT") }
         assertThrows(FastbootProtocolException::class.java) { parse("OK") }
         assertThrows(FastbootProtocolException::class.java) { parse("") }
-        assertThrows(FastbootProtocolException::class.java) { parse("OKAY" + "x".repeat(61)) }
+        assertThrows(FastbootProtocolException::class.java) { parse("OKAY" + "x".repeat(253)) }
     }
 
     @Test fun acceptsMaximumLengthResponse() {
-        assertEquals(60, (parse("OKAY" + "x".repeat(60)) as FastbootResponse.Okay).message.length)
+        assertEquals(252, (parse("OKAY" + "x".repeat(252)) as FastbootResponse.Okay).message.length)
+    }
+
+    @Test fun acceptsTheLongRepliesThatFastbootdSends() {
+        // Real FastbootD answers such as system-fingerprint are ~100 bytes; the old 64-byte limit rejected them
+        // ("Response too long (117 bytes)").
+        val text = "system-fingerprint: " + "x".repeat(93)
+        assertEquals(117, ("INFO" + text).length)
+        assertEquals(text, (parse("INFO$text") as FastbootResponse.Info).message)
+    }
+
+    @Test fun oversizeErrorShowsWhatArrived() {
+        val e = assertThrows(FastbootProtocolException::class.java) { parse("INFO" + "ab\u0001".repeat(100)) }
+        assertTrue(e.message!!.contains("304 bytes"))
+        assertTrue(e.message!!.contains("INFOab."))
     }
 
     @Test fun stripsTrailingNulBytes() {

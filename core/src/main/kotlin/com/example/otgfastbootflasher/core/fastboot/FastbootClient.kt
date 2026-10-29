@@ -1,6 +1,7 @@
 package com.example.otgfastbootflasher.core.fastboot
 
 import com.example.otgfastbootflasher.core.transport.BulkTransport
+import com.example.otgfastbootflasher.core.transport.TransportException
 import com.example.otgfastbootflasher.core.firmware.SparsePieceStream
 import com.example.otgfastbootflasher.core.firmware.SparsePlan
 import java.io.IOException
@@ -246,7 +247,29 @@ class FastbootClient(
 
     private fun execute(command: String, timeoutMs: Int, listener: FastbootActivityListener? = null): FastbootResult {
         sendCommand(command)
-        return awaitFinal(timeoutMs, listener, ArrayList())
+        if (!command.startsWith("getvar:")) return awaitFinal(timeoutMs, listener, ArrayList())
+        // Read-only query: if the reply is not valid Fastboot, do not walk away from a stream the device is still
+        // writing. FastbootD stops reading commands while it has unread output, so every later write would time out.
+        lastPacketWasFinal = false
+        return try {
+            awaitFinal(timeoutMs, listener, ArrayList())
+        } catch (e: FastbootProtocolException) {
+            if (!lastPacketWasFinal) drainAfterProtocolError()
+            throw FastbootProtocolException("${command.take(24)}: ${e.message}")
+        }
+    }
+
+    /** Reads and discards the rest of an abandoned `getvar` reply (bounded) up to its final OKAY/FAIL packet. */
+    private fun drainAfterProtocolError() {
+        val buf = ByteArray(512)
+        val perReadMs = minOf(500, config.commandTimeoutMs)
+        repeat(MAX_DRAIN_PACKETS) {
+            val n = try { transport.read(buf, perReadMs) } catch (_: TransportException) { return }
+            if (n >= 4) {
+                val prefix = String(buf, 0, 4, Charsets.US_ASCII)
+                if (prefix == "OKAY" || prefix == "FAIL") return
+            }
+        }
     }
 
     private fun awaitFinal(timeoutMs: Int, listener: FastbootActivityListener?, infos: MutableList<String>): FastbootResult {
@@ -271,11 +294,17 @@ class FastbootClient(
     private fun readResponse(timeoutMs: Int): FastbootResponse {
         val buf = ByteArray(512)
         val n = transport.read(buf, timeoutMs)
+        lastPacketWasFinal = n >= 4 && String(buf, 0, 4, Charsets.US_ASCII).let { it == "OKAY" || it == "FAIL" }
         return FastbootResponseParser.parse(buf, n)
     }
 
+    /** True when the most recent packet read was an OKAY/FAIL, i.e. the device has nothing more to say for that command. */
+    private var lastPacketWasFinal = false
+
     companion object {
         const val MAX_COMMAND_BYTES = 64
+        /** A fastbootd `getvar:all` lists hundreds of lines; this bounds how many are discarded after a protocol error. */
+        private const val MAX_DRAIN_PACKETS = 5_000
         private val VAR_NAME = Regex("[A-Za-z0-9_.:\\-]{1,48}")
         private val SLOT = Regex("[a-z]")
         private val PARTITION = Regex("[A-Za-z0-9_\\-]{1,36}")

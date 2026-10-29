@@ -19,12 +19,23 @@ sealed class FastbootResponse {
 class FastbootProtocolException(message: String) : Exception(message)
 
 object FastbootResponseParser {
-    /** Fastboot responses are at most 64 bytes: a 4-byte prefix plus up to 60 bytes of text. */
-    const val MAX_RESPONSE_BYTES = 64
+    /**
+     * A response packet is at most 256 bytes: a 4-byte prefix plus up to 252 bytes of text. The original protocol limit
+     * was 64 bytes, but AOSP raised it to 256 (`FB_RESPONSE_SZ`, "Increases fastbootd response message size", and
+     * `fastboot/README.md`) because userspace fastbootd answers things like `system-fingerprint` with ~100 bytes. A
+     * 64-byte limit here made the app reject ordinary FastbootD replies.
+     */
+    const val MAX_RESPONSE_BYTES = 256
 
     fun parse(buffer: ByteArray, length: Int): FastbootResponse {
         if (length < 4) throw FastbootProtocolException("Response too short ($length bytes)")
-        if (length > MAX_RESPONSE_BYTES) throw FastbootProtocolException("Response too long ($length bytes)")
+        if (length > MAX_RESPONSE_BYTES) {
+            // Show what arrived so the next bug report is diagnosable (printable ASCII only, first 48 bytes).
+            val preview = (0 until minOf(length, buffer.size, 48))
+                .map { buffer[it].toInt() and 0xFF }
+                .joinToString("") { if (it in 0x20..0x7E) it.toChar().toString() else "." }
+            throw FastbootProtocolException("Response too long ($length bytes, limit $MAX_RESPONSE_BYTES): \"$preview\"")
+        }
         if (length > buffer.size) throw FastbootProtocolException("Declared length exceeds buffer")
         val prefix = String(buffer, 0, 4, Charsets.US_ASCII)
         val text = String(buffer, 4, length - 4, Charsets.UTF_8).trimEnd('\u0000')
