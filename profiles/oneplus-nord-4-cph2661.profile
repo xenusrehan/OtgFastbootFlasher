@@ -10,6 +10,10 @@
 # bootloader Fastboot mode and is refused when the phone is already unlocked; a slot change needs a valid slot and the
 # plan confirmation. The profile never touches critical partitions (bootloader chain, modem, persist, misc...).
 #
+# In userspace FastbootD this phone reports its Android device name OP5E93L1 instead of the bootloader name pineapple
+# (seen on the owner's phone, 2026-10-29), so fastbootd-product accepts OP5E93L1 in FastbootD mode only. In bootloader
+# Fastboot only `pineapple` is accepted.
+#
 # sideload-devices lists the names a RECOVERY may report: the Fastboot product, the community names that custom
 # recoveries use, and this phone's own OTA code OP5E93L1. OP5D5BL1 is deliberately NOT listed: it is another regional
 # variant's OTA code, and accepting it would let a package built for a different variant through.
@@ -18,6 +22,7 @@ id: oneplus-nord-4-cph2661
 marketing-name: OnePlus Nord 4
 model: CPH2661
 fastboot-product: pineapple
+fastbootd-product: OP5E93L1
 verification: verified
 evidence: Company-assigned Fastboot product identifier reported by OnePlus Nord 4 (CPH2661) is pineapple (avalon and audi are community regional variant names; OP5E93L1 is this unit's OxygenOS OTA device identifier). Not independently documented.
 flash-allowlist: super, boot, boot_a, boot_b, init_boot, init_boot_a, init_boot_b, vendor_boot, vendor_boot_a, vendor_boot_b, dtbo, dtbo_a, dtbo_b, recovery, recovery_a, recovery_b, vbmeta, vbmeta_a, vbmeta_b, vbmeta_system, vbmeta_system_a, vbmeta_system_b, vbmeta_vendor, vbmeta_vendor_a, vbmeta_vendor_b, odm, odm_a, odm_b, odm_dlkm, odm_dlkm_a, odm_dlkm_b, product, product_a, product_b, system, system_a, system_b, system_ext, system_ext_a, system_ext_b, vendor, vendor_a, vendor_b, vendor_dlkm, vendor_dlkm_a, vendor_dlkm_b, system_dlkm, system_dlkm_a, system_dlkm_b, my_bigball, my_bigball_a, my_bigball_b, my_carrier, my_carrier_a, my_carrier_b, my_company, my_company_a, my_company_b, my_engineering, my_engineering_a, my_engineering_b, my_heytap, my_heytap_a, my_heytap_b, my_manifest, my_manifest_a, my_manifest_b, my_preload, my_preload_a, my_preload_b, my_product, my_product_a, my_product_b, my_region, my_region_a, my_region_b, my_stock, my_stock_a, my_stock_b

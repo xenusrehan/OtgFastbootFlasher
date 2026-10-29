@@ -93,7 +93,7 @@ class DeviceTransitionCoordinator(
                 serial = verifiedIdentity.snapshot.serial ?: fallbackSerial,
                 profileId = verifiedIdentity.profile.id,
                 capturedAtMs = clock(),
-                acceptedDevices = verifiedIdentity.profile.fastbootProducts + verifiedIdentity.profile.acceptedSideloadDevices,
+                acceptedDevices = verifiedIdentity.profile.fastbootProducts + verifiedIdentity.profile.fastbootdProducts + verifiedIdentity.profile.acceptedSideloadDevices,
             )
         } else {
             null

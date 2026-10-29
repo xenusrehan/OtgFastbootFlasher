@@ -600,7 +600,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             postUi { transitionStatus = tStatus }
             val text = try {
                 when (val r = client.reboot(target)) {
-                    AdbRebootResult.Accepted -> "The phone accepted the reboot (${target.name.lowercase()}) request and is restarting. It will disconnect from USB now; that is expected."
+                    AdbRebootResult.Accepted -> "The phone acknowledged the reboot (${target.name.lowercase()}) request. It should disconnect from USB shortly; that is expected."
                     AdbRebootResult.Unconfirmed -> "The reboot (${target.name.lowercase()}) request was sent. The phone did not send a confirmation before disconnecting, which usually just means it is already restarting."
                     is AdbRebootResult.Failed -> "Reboot failed: ${r.reason}"
                 }
@@ -609,6 +609,18 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             }
             log.add("ADB reboot (${target.name.lowercase()}): $text")
             postUi { adbState = text }
+            // An acknowledgement only means the request was received. Some recoveries keep running (for example while
+            // the sideload screen is open) and act on it later, so check that the phone really left the bus.
+            kotlinx.coroutines.delay(REBOOT_WATCHDOG_MS)
+            if (adb === client && client.isConnected) {
+                log.add(
+                    if (fromMode == DeviceMode.SIDELOAD) {
+                        "The phone is still connected ${REBOOT_WATCHDOG_MS / 1000} s after the reboot (${target.name.lowercase()}) request. In sideload mode recovery can hold the request until you tap Cancel on the phone's screen; it should then restart."
+                    } else {
+                        "The phone is still connected ${REBOOT_WATCHDOG_MS / 1000} s after the reboot (${target.name.lowercase()}) request, so it has not restarted yet."
+                    },
+                )
+            }
         }
     }
 
@@ -1322,5 +1334,9 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             LinkKind.NONE -> "Not connected"
         }
 
-    private companion object { const val MAX_CONSOLE_LINES = 1000 }
+    private companion object {
+        const val MAX_CONSOLE_LINES = 1000
+        /** How long after an acknowledged ADB reboot request the phone may stay connected before the log warns. */
+        const val REBOOT_WATCHDOG_MS = 8_000L
+    }
 }

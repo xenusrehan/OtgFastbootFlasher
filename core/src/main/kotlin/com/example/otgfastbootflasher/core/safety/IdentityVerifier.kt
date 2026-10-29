@@ -68,11 +68,13 @@ object IdentityVerifier {
                 "Profile '${profile.id}' has not been independently verified; destructive actions stay disabled",
             )
         }
-        if (product != null && product !in profile.fastbootProducts) {
+        // FastbootD may use a different product name than the bootloader; those extra names are accepted only there.
+        val acceptedProducts = if (live.mode == DeviceMode.FASTBOOTD) profile.fastbootProducts + profile.fastbootdProducts else profile.fastbootProducts
+        if (product != null && product !in acceptedProducts) {
             out += Violation(
                 ViolationCode.PRODUCT_MISMATCH,
-                "Device reports product '$product' but profile '${profile.id}' expects ${profile.fastbootProducts.sorted().joinToString(" or ") { "'$it'" }}",
-                expected = profile.fastbootProducts.sorted().joinToString(","),
+                "Device reports product '$product' but profile '${profile.id}' expects ${acceptedProducts.sorted().joinToString(" or ") { "'$it'" }}",
+                expected = acceptedProducts.sorted().joinToString(","),
                 detected = product,
             )
         }

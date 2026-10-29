@@ -102,6 +102,7 @@ class OperationEngineSafetyTest {
         val p = nord4Profile()
         assertEquals("CPH2661", p.model)
         assertEquals("exact product only, no aliases", setOf("pineapple"), p.fastbootProducts)
+        assertEquals("FastbootD alone may also report the unit's Android device name", setOf("OP5E93L1"), p.fastbootdProducts)
         assertTrue(p.isVerified)
         assertTrue("a verified profile must carry its evidence", !p.evidence.isNullOrBlank())
         assertTrue(p.allowChunkedDownload && p.allowSideload)
@@ -141,6 +142,30 @@ class OperationEngineSafetyTest {
         val plain = { p: OperationPlan -> Approvals(confirmedPlanHash = p.hash) }
         assertEquals(SafetyDecision.Allowed, nord4Eval(OperationStep.SetActiveSlot("b"), live, plain))
         assertTrue(ViolationCode.SLOT_INVALID in refusedCodes(nord4Eval(OperationStep.SetActiveSlot("c"), live, plain)))
+    }
+
+    private fun nord4FastbootdSnapshot(product: String, mode: com.example.otgfastbootflasher.core.device.DeviceMode) =
+        Fixtures.snapshot(product = product, variant = "NA", mode = mode)
+
+    @Test fun nord4FastbootdReportingItsAndroidDeviceNameIsVerifiedButOnlyInFastbootd() {
+        // Seen on the owner's phone: bootloader says 'pineapple', userspace FastbootD says 'OP5E93L1' (variant 'NA').
+        val p = nord4Profile()
+        val fastbootd = nord4FastbootdSnapshot("OP5E93L1", com.example.otgfastbootflasher.core.device.DeviceMode.FASTBOOTD)
+        assertTrue(IdentityVerifier.verify(fastbootd, p) is IdentityVerdict.Verified)
+        val bootloader = nord4FastbootdSnapshot("OP5E93L1", com.example.otgfastbootflasher.core.device.DeviceMode.FASTBOOT_BOOTLOADER)
+        assertTrue("the Android name must not be accepted by the bootloader", IdentityVerifier.verify(bootloader, p) !is IdentityVerdict.Verified)
+        val bootloaderReal = nord4FastbootdSnapshot("pineapple", com.example.otgfastbootflasher.core.device.DeviceMode.FASTBOOT_BOOTLOADER)
+        assertTrue(IdentityVerifier.verify(bootloaderReal, p) is IdentityVerdict.Verified)
+        val fastbootdReal = nord4FastbootdSnapshot("pineapple", com.example.otgfastbootflasher.core.device.DeviceMode.FASTBOOTD)
+        assertTrue(IdentityVerifier.verify(fastbootdReal, p) is IdentityVerdict.Verified)
+    }
+
+    @Test fun nord4FastbootdStillRejectsAnotherVariantsCodeAndUnknownNames() {
+        val p = nord4Profile()
+        for (other in listOf("OP5D5BL1", "pineapple2", "OP5E93L2", "avalon")) {
+            val s = nord4FastbootdSnapshot(other, com.example.otgfastbootflasher.core.device.DeviceMode.FASTBOOTD)
+            assertTrue("$other must not verify", IdentityVerifier.verify(s, p) !is IdentityVerdict.Verified)
+        }
     }
 
     @Test fun nord4ReportingPineappleIsRecognisedAndVerifiedWithoutImportingAnything() {

@@ -10,7 +10,7 @@ package com.example.otgfastbootflasher.core.device
 object ProfileMatcher {
     /** Profiles whose Fastboot `product` list contains exactly [product]. */
     fun forFastbootProduct(profiles: List<DeviceProfile>, product: String?): List<DeviceProfile> =
-        if (product == null) emptyList() else profiles.filter { product in it.fastbootProducts }
+        if (product == null) emptyList() else profiles.filter { product in it.fastbootProducts || product in it.fastbootdProducts }
 
     /** Profiles that permit sideload and accept exactly the recovery-reported [targetDevice]. */
     fun forRecoveryDevice(profiles: List<DeviceProfile>, targetDevice: String?): List<DeviceProfile> =

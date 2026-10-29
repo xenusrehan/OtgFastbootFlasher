@@ -24,6 +24,7 @@ allow-slot-change: false                # default false
 allow-chunked-download: false           # default false; true lets an image bigger than max-download-size be sent in sparse pieces
 allow-sideload: false                   # default false; true allows Recovery / ADB Sideload of a verified ROM ZIP
 sideload-devices: codename1             # optional; recovery device identifiers accepted for sideload (defaults to fastboot-product)
+fastbootd-product: name2               # optional; extra product names accepted ONLY in userspace FastbootD (some phones report their Android device name there)
 notes: free text
 ```
 `#` starts a comment line.
@@ -31,6 +32,7 @@ notes: free text
 ## Included profiles & automatic selection
 - `oneplus-nord-4-cph2661.profile`: **verified** on the owner's statement (not independently documented). Matches the
   Fastboot product `pineapple` (the owner states `avalon` and `audi` are community names for regional variants).
+  In FastbootD it also accepts `OP5E93L1` (the product the owner's phone reports there); bootloader Fastboot still needs `pineapple`.
   Allows flashing the boot-image-class and dynamic partitions in its allowlist (chunked sparse downloads), erasing `cache`,
   and Recovery ADB Sideload for a recovery reporting `pineapple`, `avalon`, `audi` or this unit's OTA code `OP5E93L1`.
   Unlock and slot change are enabled by the owner but stay confirmation-gated (unlock: backup confirmation plus a device-named confirmation, bootloader mode only, refused if already unlocked; slot change: valid slot only). It never allows critical partitions. `OP5D5BL1` (another variant's OTA code) is deliberately not

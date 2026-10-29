@@ -35,6 +35,13 @@ data class DeviceProfile(
     val allowSideload: Boolean = false,
     /** Optional explicit recovery/sideload device identifiers; when empty, [fastbootProducts] are used. */
     val sideloadDevices: Set<String> = emptySet(),
+    /**
+     * Extra `product` values accepted ONLY while the phone is in userspace FastbootD (`is-userspace: yes`). Some phones
+     * report their bootloader codename in bootloader Fastboot but their Android device name in FastbootD, because
+     * FastbootD is served from the running recovery/OS image. In bootloader mode these values are NOT accepted.
+     * Empty by default.
+     */
+    val fastbootdProducts: Set<String> = emptySet(),
 ) {
     val isVerified: Boolean get() = verification == Verification.VERIFIED
     val acceptedSideloadDevices: Set<String> get() = if (sideloadDevices.isNotEmpty()) sideloadDevices else fastbootProducts
@@ -48,7 +55,7 @@ object DeviceProfileParser {
     private val KEYS = setOf(
         "profile-format", "id", "marketing-name", "model", "fastboot-product", "fastboot-variant", "verification",
         "evidence", "flash-allowlist", "erase-allowlist", "critical-partitions-permitted", "allow-unlock",
-        "allow-slot-change", "allow-chunked-download", "allow-sideload", "sideload-devices", "notes",
+        "allow-slot-change", "allow-chunked-download", "allow-sideload", "sideload-devices", "fastbootd-product", "notes",
     )
 
     /** Strict parser: unknown keys, duplicate keys, bad values and VERIFIED-without-evidence are all errors. */
@@ -74,6 +81,8 @@ object DeviceProfileParser {
         products.forEach { if (!PRODUCT.matches(it)) throw ProfileFormatException("Invalid fastboot-product '$it'") }
         val variants = list(map["fastboot-variant"])
         variants.forEach { if (!PRODUCT.matches(it)) throw ProfileFormatException("Invalid fastboot-variant '$it'") }
+        val fastbootdProducts = list(map["fastbootd-product"])
+        fastbootdProducts.forEach { if (!PRODUCT.matches(it)) throw ProfileFormatException("Invalid fastbootd-product '$it'") }
         val sideloadDevs = list(map["sideload-devices"])
         sideloadDevs.forEach { if (!PRODUCT.matches(it)) throw ProfileFormatException("Invalid sideload-devices '$it'") }
 
@@ -106,6 +115,7 @@ object DeviceProfileParser {
             allowChunkedDownload = bool(map["allow-chunked-download"], "allow-chunked-download"),
             allowSideload = bool(map["allow-sideload"], "allow-sideload"),
             sideloadDevices = sideloadDevs.toSet(),
+            fastbootdProducts = fastbootdProducts.toSet(),
         )
     }
 
