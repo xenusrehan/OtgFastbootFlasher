@@ -49,6 +49,10 @@ class FakeAdbDevice(
     var invalidBlockToRequest: Long? = null
     /** Custom block request sequence; when null, requests the last block first (like fuse_sideload EOCD) and then 0..N-1. */
     var customBlockRequestOrder: List<Int>? = null
+    /** When true, every `shell:getprop` is refused with a CLSE before any OKAY (seen on a real phone). */
+    var refuseGetprop: Boolean = false
+    /** When false, a `reboot:` request makes the device vanish from the bus WITHOUT sending OKAY first. */
+    var rebootAcknowledges: Boolean = true
     var flipGetpropDeviceAfter: Int = -1
     var flipGetpropDeviceTo: String = "swapped"
     private var getpropDeviceCount = 0
@@ -96,6 +100,9 @@ class FakeAdbDevice(
         if (n < head.size) outgoing.addFirst(head.copyOfRange(n, head.size))
         return n
     }
+
+    /** Queues a raw message for the host, e.g. a leftover reply belonging to an earlier, abandoned stream. */
+    fun injectRaw(command: Int, a0: Int, a1: Int, payload: ByteArray = ByteArray(0)) = send(command, a0, a1, payload)
 
     private fun send(command: Int, a0: Int, a1: Int, payload: ByteArray = ByteArray(0)) {
         val m = AdbMessage(command, a0, a1, payload)
@@ -175,6 +182,10 @@ class FakeAdbDevice(
                         advanceSideload(sess)
                     }
                     service.startsWith("shell:getprop ") -> {
+                        if (refuseGetprop) {
+                            send(AdbProtocol.A_CLSE, 0, m.arg0)
+                            return
+                        }
                         if (statePrefix == "sideload") {
                             // minadbd in sideload mode does not provide a shell service.
                             send(AdbProtocol.A_CLSE, 0, m.arg0)
@@ -192,7 +203,7 @@ class FakeAdbDevice(
                         send(AdbProtocol.A_WRTE, remote, m.arg0, "$v\r\n".toByteArray())
                     }
                     service.startsWith("reboot:") -> {
-                        send(AdbProtocol.A_OKAY, remote, m.arg0)
+                        if (rebootAcknowledges) send(AdbProtocol.A_OKAY, remote, m.arg0)
                         connected = false
                         return
                     }

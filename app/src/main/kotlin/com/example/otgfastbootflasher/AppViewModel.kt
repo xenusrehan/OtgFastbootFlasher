@@ -23,6 +23,7 @@ import com.example.otgfastbootflasher.core.device.DeviceTransitionCoordinator
 import com.example.otgfastbootflasher.core.device.PartitionClasses
 import com.example.otgfastbootflasher.core.device.ProfileFormatException
 import com.example.otgfastbootflasher.core.device.ProfileMatcher
+import com.example.otgfastbootflasher.core.device.TransitionPhase
 import com.example.otgfastbootflasher.core.device.TransitionStatus
 import com.example.otgfastbootflasher.core.fastboot.CancelSignal
 import com.example.otgfastbootflasher.core.fastboot.FastbootClient
@@ -355,7 +356,16 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         val current = opened ?: return
         if (current.candidate.device.deviceName != name) return
         // Queued behind any running operation on the single USB thread; the operation itself will see the disconnect.
-        viewModelScope.launch(io) { closeLink("The USB device was unplugged or rebooted") }
+        viewModelScope.launch(io) {
+            // A reboot that this app asked for makes the phone leave the USB bus; say so instead of implying a fault.
+            // Wording stays neutral: a cable pulled before the reboot step also lands here, and the per-step results
+            // in the log say whether the steps themselves succeeded.
+            val rebootPending = transitionCoordinator.status.phase == TransitionPhase.AWAITING_DISCONNECT
+            closeLink(
+                if (rebootPending) "The USB device disconnected. A reboot was requested, so this is expected if the phone is restarting"
+                else "The USB device was unplugged or rebooted",
+            )
+        }
     }
 
     /** Runs on the USB thread. Returns an error message, or null on success. */
@@ -451,7 +461,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                         return r.reason
                     }
                     is AdbConnectResult.Failed -> {
-                        closeLink("ADB connection failed", notifyTransitionDisconnect = false)
+                        closeLink("ADB connection failed: ${r.reason}", notifyTransitionDisconnect = false)
                         return r.reason
                     }
                 }
@@ -590,8 +600,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             postUi { transitionStatus = tStatus }
             val text = try {
                 when (val r = client.reboot(target)) {
-                    AdbRebootResult.Accepted -> "The phone accepted the reboot (${target.name.lowercase()}) request."
-                    AdbRebootResult.Unconfirmed -> "The phone disconnected before confirming; it probably rebooted."
+                    AdbRebootResult.Accepted -> "The phone accepted the reboot (${target.name.lowercase()}) request and is restarting. It will disconnect from USB now; that is expected."
+                    AdbRebootResult.Unconfirmed -> "The reboot (${target.name.lowercase()}) request was sent. The phone did not send a confirmation before disconnecting, which usually just means it is already restarting."
                     is AdbRebootResult.Failed -> "Reboot failed: ${r.reason}"
                 }
             } catch (e: Exception) {

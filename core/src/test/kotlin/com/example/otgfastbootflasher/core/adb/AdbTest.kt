@@ -137,8 +137,69 @@ class AdbTest {
             val dev = FakeAdbDevice(authorisedPublicKey = key.encodedPublic())
             val r = connected(dev).reboot(target)
             assertEquals(listOf(service), dev.services)
-            assertTrue("a reboot is never reported as more than 'accepted'/'unconfirmed': $r", r is AdbRebootResult.Accepted || r is AdbRebootResult.Unconfirmed)
+            // The device acknowledged the request and then left the bus: that is exactly what a reboot looks like.
+            assertEquals(AdbRebootResult.Accepted, r)
         }
+    }
+
+    @Test fun rebootThatVanishesWithoutAnAcknowledgementIsUnconfirmedNotFailed() {
+        val dev = FakeAdbDevice(authorisedPublicKey = key.encodedPublic()).also { it.rebootAcknowledges = false }
+        assertEquals(AdbRebootResult.Unconfirmed, connected(dev).reboot(RebootTarget.NORMAL))
+    }
+
+    @Test fun rebootThatCouldNotBeSentIsAFailure() {
+        val dev = FakeAdbDevice(authorisedPublicKey = key.encodedPublic())
+        val c = connected(dev)
+        dev.disconnect()
+        val r = c.reboot(RebootTarget.NORMAL)
+        assertTrue("nothing was sent, so this is a definite failure: $r", r is AdbRebootResult.Failed)
+    }
+
+    @Test fun leftoverRepliesFromAnAbandonedRequestDoNotPoisonTheNextRequest() {
+        // This is the sequence seen on a real phone: shell:getprop is refused, then the reboot request was reported as
+        // "Protocol error: OKAY for a stream we did not open" although the phone rebooted.
+        val dev = FakeAdbDevice(authorisedPublicKey = key.encodedPublic()).also { it.refuseGetprop = true }
+        val c = connected(dev)
+        assertThrows(AdbProtocolException::class.java) { c.getReadOnlyProperty("ro.product.model") }
+        // late replies that belong to the abandoned stream 1
+        dev.injectRaw(AdbProtocol.A_OKAY, 500, 1)
+        dev.injectRaw(AdbProtocol.A_WRTE, 500, 1, "late\r\n".toByteArray())
+        dev.injectRaw(AdbProtocol.A_CLSE, 500, 1)
+        // The fake phone starts rebooting as soon as it sees the request, so even the courtesy CLSE for the stale WRTE
+        // cannot be delivered; the real acknowledgement must still be found and the reboot reported as accepted.
+        assertEquals(AdbRebootResult.Accepted, c.reboot(RebootTarget.BOOTLOADER))
+    }
+
+    @Test fun aStaleDataMessageIsSkippedAndItsStreamIsClosed() {
+        val dev = FakeAdbDevice(authorisedPublicKey = key.encodedPublic())
+        val c = connected(dev)
+        dev.injectRaw(AdbProtocol.A_WRTE, 500, 7, "late\r\n".toByteArray())
+        assertEquals("TestPhone", c.getReadOnlyProperty("ro.product.model"))
+        assertTrue(
+            "the stale WRTE must be answered with a CLSE for that old stream",
+            dev.received.any { it.command == AdbProtocol.A_CLSE && it.arg0 == 7 && it.arg1 == 500 },
+        )
+    }
+
+    @Test fun aStaleCloseForAnotherStreamIsNotMistakenForRefusalOfThisRequest() {
+        val dev = FakeAdbDevice(authorisedPublicKey = key.encodedPublic())
+        val c = connected(dev)
+        dev.injectRaw(AdbProtocol.A_CLSE, 0, 7)
+        assertEquals("TestPhone", c.getReadOnlyProperty("ro.product.model"))
+    }
+
+    @Test fun aCloseForOurOwnStreamBeforeAnyOkayIsStillARefusal() {
+        val dev = FakeAdbDevice(authorisedPublicKey = key.encodedPublic()).also { it.refuseGetprop = true }
+        val e = assertThrows(AdbProtocolException::class.java) { connected(dev).getReadOnlyProperty("ro.product.model") }
+        assertTrue(e.message!!.contains("refused"))
+    }
+
+    @Test fun endlessLeftoverTrafficIsBoundedAndReportedAsUnconfirmed() {
+        val dev = FakeAdbDevice(authorisedPublicKey = key.encodedPublic())
+        val c = connected(dev)
+        repeat(200) { dev.injectRaw(AdbProtocol.A_OKAY, 500, 99) }
+        // the request was sent but never acknowledged, so this is "unconfirmed", never "failed"
+        assertEquals(AdbRebootResult.Unconfirmed, c.reboot(RebootTarget.NORMAL))
     }
 
     @Test fun refusedRebootIsFailedNotAccepted() {

@@ -35,11 +35,28 @@ sealed class AdbConnectResult {
 }
 
 sealed class AdbRebootResult {
-    /** The device accepted the request (OKAY/CLSE). It will drop off the bus; that is not awaited here. */
+    /**
+     * The device acknowledged this reboot request (it sent OKAY for the stream we opened). It then drops off the bus,
+     * which is expected and not treated as a problem.
+     */
     data object Accepted : AdbRebootResult()
-    /** The connection dropped before any reply: usually a reboot, but not confirmed. */
+    /**
+     * The request was sent but the device never acknowledged it (the connection dropped or went quiet first). This is
+     * usually a reboot already under way, but it is not confirmed. It is NOT a failure.
+     */
     data object Unconfirmed : AdbRebootResult()
+    /** Definite failure: the request could not be sent, or the device explicitly refused it. */
     data class Failed(val reason: String) : AdbRebootResult()
+}
+
+/** How far one service request got, so callers can tell "never sent" from "sent, then the device went away". */
+internal class ServiceProgress {
+    /** The A_OPEN message was written to the device. */
+    var requestSent = false
+    /** The device answered OKAY for the stream we opened. */
+    var acknowledged = false
+    /** The device answered CLSE for the stream we opened before any OKAY: it refused the service. */
+    var refused = false
 }
 
 /**
@@ -147,40 +164,70 @@ class AdbClient(
             RebootTarget.RECOVERY -> "reboot:recovery"
             RebootTarget.SIDELOAD -> "reboot:sideload"
         }
+        val progress = ServiceProgress()
         return try {
-            runService(service)
+            runService(service, progress)
             AdbRebootResult.Accepted
-        } catch (e: TransportDisconnectedException) {
-            AdbRebootResult.Unconfirmed
-        } catch (e: TransportException) {
-            AdbRebootResult.Failed("USB error: ${e.message}")
-        } catch (e: AdbProtocolException) {
-            AdbRebootResult.Failed("Protocol error: ${e.message}")
+        } catch (e: Exception) {
+            // A reboot makes the phone drop off the bus, so what matters is how far THIS request got, not what error
+            // ended the conversation. Only definite failures are reported as failures.
+            when {
+                e is TransportException && !progress.requestSent -> AdbRebootResult.Failed("USB error before the request was sent: ${e.message}")
+                progress.acknowledged -> AdbRebootResult.Accepted
+                progress.refused -> AdbRebootResult.Failed("The phone refused the reboot request")
+                e is TransportException || e is AdbProtocolException -> AdbRebootResult.Unconfirmed
+                else -> throw e
+            }
         }
     }
 
-    /** Opens one service stream, collects its output until the device closes it. */
-    private fun runService(service: String): String {
+    /**
+     * Opens one service stream and collects its output until the device closes it.
+     *
+     * Messages that belong to some OTHER stream are leftovers of earlier requests that were abandoned (refused, timed
+     * out or failed). They are skipped, never mistaken for the answer to this request; before this guard one abandoned
+     * request made the next one fail with "OKAY/WRTE for a stream we did not open" even though the device had accepted it.
+     */
+    private fun runService(service: String, progress: ServiceProgress = ServiceProgress()): String {
         val local = nextLocalId++
         conn.send(AdbMessage(AdbProtocol.A_OPEN, local, 0, (service + "\u0000").toByteArray()))
+        progress.requestSent = true
         var remote = -1
+        var skipped = 0
         val out = java.io.ByteArrayOutputStream()
         while (true) {
             val m = conn.receive(config.readTimeoutMs)
+            val streamMessage = m.command == AdbProtocol.A_OKAY || m.command == AdbProtocol.A_WRTE || m.command == AdbProtocol.A_CLSE
+            if (streamMessage && m.arg1 != local) {
+                if (++skipped > MAX_SKIPPED_MESSAGES) throw AdbProtocolException("Too many messages for other streams while running '${service.substringBefore(' ')}'")
+                // Tell the device we are no longer interested in that old stream so it stops writing to it. This is a
+                // courtesy only: if the phone is already restarting the send can fail, and that must not throw away the
+                // real answer to this request that may still be waiting to be read.
+                if (m.command == AdbProtocol.A_WRTE) {
+                    try {
+                        conn.send(AdbMessage(AdbProtocol.A_CLSE, m.arg1, m.arg0))
+                    } catch (_: TransportException) {
+                        // ignored on purpose; the next receive() reports a genuinely lost connection
+                    }
+                }
+                continue
+            }
             when (m.command) {
                 AdbProtocol.A_OKAY -> {
-                    if (m.arg1 != local) throw AdbProtocolException("OKAY for a stream we did not open")
                     remote = m.arg0
+                    progress.acknowledged = true
                 }
                 AdbProtocol.A_WRTE -> {
-                    if (m.arg1 != local) throw AdbProtocolException("WRTE for a stream we did not open")
                     if (out.size() + m.payload.size > config.maxOutputBytes) throw AdbProtocolException("Service output too large")
                     out.write(m.payload)
                     conn.send(AdbMessage(AdbProtocol.A_OKAY, local, m.arg0))
                 }
                 AdbProtocol.A_CLSE -> {
-                    // A CLSE before any OKAY means the device refused to open the service (e.g. unauthorised).
-                    if (remote == -1) throw AdbProtocolException("The device refused the request '${service.substringBefore(' ')}'")
+                    // A CLSE for our stream before any OKAY means the device refused to open the service (e.g. unauthorised).
+                    if (remote == -1) {
+                        progress.refused = true
+                        throw AdbProtocolException("The device refused the request '${service.substringBefore(' ')}'")
+                    }
                     conn.send(AdbMessage(AdbProtocol.A_CLSE, local, remote))
                     return String(out.toByteArray(), Charsets.UTF_8)
                 }
@@ -191,6 +238,9 @@ class AdbClient(
 
     companion object {
         private val RO_PROP = Regex("ro\\.[A-Za-z0-9_.\\-]{1,80}")
+
+        /** Upper bound on leftover messages skipped per request, so a misbehaving device cannot keep us looping. */
+        private const val MAX_SKIPPED_MESSAGES = 64
 
         /** Properties that help a person judge which device they have. They are information, never an authorisation. */
         val DIAGNOSTIC_PROPERTIES = listOf(
