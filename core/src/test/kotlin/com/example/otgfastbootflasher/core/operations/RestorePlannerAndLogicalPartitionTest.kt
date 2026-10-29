@@ -83,6 +83,29 @@ class RestorePlannerAndLogicalPartitionTest {
         }
     }
 
+    @Test fun nord4ProfileAllowsOdmDlkmAndTheRestorePlannerFlashesItBothSlots() {
+        val profile = nord4Profile()
+        assertTrue(profile.flashAllowlist.containsAll(listOf("odm_dlkm", "odm_dlkm_a", "odm_dlkm_b")))
+        val pkg = Fixtures.pkg(
+            listOf(
+                Fixtures.image("boot.img", 4096, 1),
+                Fixtures.image("odm.img", 8192, 2),
+                Fixtures.image("odm_dlkm.img", 4096, 3),
+                Fixtures.image("system.img", 8192, 4),
+                Fixtures.image("modem.img", 4096, 5),
+            ),
+        )
+        for (slot in listOf("a", "b")) {
+            val bundle = RestorePlanner.build(pkg, profile, currentSlot = slot)
+            assertTrue(bundle.blockingProblems.toString(), bundle.isReady)
+            // odm_dlkm is a logical partition: it must be in phase 2 (FastbootD), after odm, never skipped.
+            assertEquals(listOf("system_$slot", "odm_$slot", "odm_dlkm_$slot"), bundle.logicalItems.map { it.targetPartition })
+            assertEquals(setOf("modem"), bundle.skippedImages.map { it.basePartition }.toSet())
+            assertTrue(bundle.phase2Plan.problems.toString(), bundle.phase2Plan.isExecutable)
+            assertTrue(bundle.phase2Plan.steps.contains(OperationStep.CreateLogicalPartition("odm_dlkm_$slot", 4096)))
+        }
+    }
+
     @Test fun restorePlannerRefusesWhenActiveSlotIsMissingOrUnknown() {
         val profile = nord4Profile()
         val pkg = Fixtures.pkg(listOf(Fixtures.image("boot.img"), Fixtures.image("system.img")))
