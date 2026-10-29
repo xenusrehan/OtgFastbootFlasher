@@ -692,7 +692,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                     recoveryVerdict = v
                     transitionStatus = tStatus
                 }
-                log.add("Recovery identity check against '${profile?.id ?: "(no profile)"}': ${if (v is RecoveryIdentityVerdict.Verified) "VERIFIED (${v.identity.targetDevice})" else "NOT verified"}")
+                val verdictText = when (v) {
+                    is RecoveryIdentityVerdict.Verified -> "VERIFIED (${v.identity.targetDevice})"
+                    is RecoveryIdentityVerdict.NotVerified -> "NOT verified" + v.violations.joinToString("") { " - ${it.message}" }
+                }
+                log.add("Recovery identity check against '${profile?.id ?: "(no profile)"}': $verdictText")
             } catch (e: Exception) {
                 log.add("Recovery identity check failed: ${e.message}")
                 postUi { errorMessage = "Recovery identity check failed: ${e.message}" }

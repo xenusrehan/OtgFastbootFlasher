@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.otgfastbootflasher.AppViewModel
+import com.example.otgfastbootflasher.LinkKind
 import com.example.otgfastbootflasher.core.operations.OverallStatus
 import com.example.otgfastbootflasher.core.operations.StepStatus
 
@@ -76,7 +77,17 @@ fun ConsoleScreen(vm: AppViewModel) {
             }
         }
 
-        if (vm.needReconnect) Notice("Unplug and reconnect the phone, then verify its identity again before doing anything else.", Tone.BAD)
+        if (vm.needReconnect) {
+            // Not an error: after a reboot step the phone leaves the bus and the app reconnects by itself.
+            Notice(
+                if (vm.linkKind == LinkKind.NONE) {
+                    "The phone is restarting or changing mode. The app reconnects by itself when it reappears; only replug the cable if it does not. Verify its identity again before doing anything else."
+                } else {
+                    "The phone has reconnected. Verify its identity again before doing anything else."
+                },
+                Tone.WARN,
+            )
+        }
 
         SectionCard("Log") {
             if (vm.consoleLines.isEmpty()) Text("Empty.")
