@@ -319,5 +319,5 @@ jobs:
           cat notes.md
           # One rolling release: the app always asks for the tag "builds", so the newest push simply replaces the old one.
           gh release delete builds --cleanup-tag --yes || true
-          gh release create builds out/* --target "$GITHUB_SHA" --prerelease \
+          gh release create builds out/* --target "$GITHUB_SHA" --latest \
             --title "Build ${RUN} (${VERSION})" --notes-file notes.md
