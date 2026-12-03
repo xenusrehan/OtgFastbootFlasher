@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Matches interfaces (not vendors): class 0xFF / subclass 0x42 = 255 / 66; protocol 3 = Fastboot, 1 = ADB. -->
+<resources>
+    <usb-device class="255" subclass="66" protocol="3" />
+    <usb-device class="255" subclass="66" protocol="1" />
+</resources>
