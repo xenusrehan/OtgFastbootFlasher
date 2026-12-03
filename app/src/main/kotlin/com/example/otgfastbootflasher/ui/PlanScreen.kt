@@ -1,5 +1,17 @@
 package com.example.otgfastbootflasher.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -54,48 +66,58 @@ fun PlanScreen(vm: AppViewModel, onOpenConsole: () -> Unit) {
 
         CableTestCard(vm)
 
-        when (vm.planKind) {
-            PlanKind.FLASH -> FlashEditor(vm)
-            PlanKind.RESTORE -> RestoreEditor(vm)
-            PlanKind.PORT_ROM -> PortRomEditor(vm)
-            PlanKind.ERASE -> SectionCard("Erase a partition") {
-                Text("Disabled unless the device profile lists the partition on its erase allowlist. Critical partitions (boot chain, user data, calibration) need an explicit permit in the profile.", style = MaterialTheme.typography.bodySmall)
-                val allowed = vm.selectedProfile?.eraseAllowlist?.sorted().orEmpty()
-                if (allowed.isEmpty()) Notice("The selected profile allows no erases.", Tone.WARN)
-                OutlinedTextField(value = vm.erasePartition, onValueChange = { vm.erasePartition = it }, label = { Text("Partition name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                if (allowed.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    allowed.forEach { name -> FilterChip(selected = vm.erasePartition == name, onClick = { vm.erasePartition = name }, label = { Text(name) }) }
-                }
-            }
-            PlanKind.WIPE -> WipeEditor(vm)
-            PlanKind.UNLOCK -> SectionCard("Unlock the bootloader") {
-                Notice("Unlocking can ERASE ALL USER DATA and changes the phone's security state. You must also confirm on the phone yourself; this app never presses that button. The manufacturer's unlock restrictions are not bypassed.", Tone.BAD)
-            }
-            PlanKind.SLOT -> SectionCard("Change the active slot") {
-                Text("Only if the profile permits it.", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(value = vm.slotInput, onValueChange = { vm.slotInput = it }, label = { Text("Slot letter (a or b)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            }
-            PlanKind.REBOOT -> SectionCard("Reboot the phone") {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RebootTarget.entries.forEach { t ->
-                        FilterChip(
-                            selected = vm.rebootTarget == t,
-                            onClick = { vm.rebootTarget = t },
-                            label = {
-                                Text(
-                                    when (t) {
-                                        RebootTarget.NORMAL -> "Normal"
-                                        RebootTarget.BOOTLOADER -> "Bootloader"
-                                        RebootTarget.FASTBOOTD -> "FastbootD"
-                                        RebootTarget.RECOVERY -> "Recovery"
-                                        RebootTarget.SIDELOAD -> "Recovery (sideload)"
-                                    },
-                                )
-                            },
-                        )
+        AnimatedContent(
+            targetState = vm.planKind,
+            transitionSpec = {
+                (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                    slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 16 }) togetherWith
+                    fadeOut(tween(140))
+            },
+            label = "planKindEditor",
+        ) { kind ->
+            when (kind) {
+                PlanKind.FLASH -> FlashEditor(vm)
+                PlanKind.RESTORE -> RestoreEditor(vm)
+                PlanKind.PORT_ROM -> PortRomEditor(vm)
+                PlanKind.ERASE -> SectionCard("Erase a partition") {
+                    Text("Disabled unless the device profile lists the partition on its erase allowlist. Critical partitions (boot chain, user data, calibration) need an explicit permit in the profile.", style = MaterialTheme.typography.bodySmall)
+                    val allowed = vm.selectedProfile?.eraseAllowlist?.sorted().orEmpty()
+                    if (allowed.isEmpty()) Notice("The selected profile allows no erases.", Tone.WARN)
+                    OutlinedTextField(value = vm.erasePartition, onValueChange = { vm.erasePartition = it }, label = { Text("Partition name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    if (allowed.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        allowed.forEach { name -> FilterChip(selected = vm.erasePartition == name, onClick = { vm.erasePartition = name }, label = { Text(name) }) }
                     }
                 }
-                Text("A reboot is not destructive, but the phone leaves the bus and must be verified again afterwards.", style = MaterialTheme.typography.bodySmall)
+                PlanKind.WIPE -> WipeEditor(vm)
+                PlanKind.UNLOCK -> SectionCard("Unlock the bootloader") {
+                    Notice("Unlocking can ERASE ALL USER DATA and changes the phone's security state. You must also confirm on the phone yourself; this app never presses that button. The manufacturer's unlock restrictions are not bypassed.", Tone.BAD)
+                }
+                PlanKind.SLOT -> SectionCard("Change the active slot") {
+                    Text("Only if the profile permits it.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(value = vm.slotInput, onValueChange = { vm.slotInput = it }, label = { Text("Slot letter (a or b)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+                PlanKind.REBOOT -> SectionCard("Reboot the phone") {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RebootTarget.entries.forEach { t ->
+                            FilterChip(
+                                selected = vm.rebootTarget == t,
+                                onClick = { vm.rebootTarget = t },
+                                label = {
+                                    Text(
+                                        when (t) {
+                                            RebootTarget.NORMAL -> "Normal"
+                                            RebootTarget.BOOTLOADER -> "Bootloader"
+                                            RebootTarget.FASTBOOTD -> "FastbootD"
+                                            RebootTarget.RECOVERY -> "Recovery"
+                                            RebootTarget.SIDELOAD -> "Recovery (sideload)"
+                                        },
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    Text("A reboot is not destructive, but the phone leaves the bus and must be verified again afterwards.", style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
 
@@ -110,7 +132,23 @@ fun PlanScreen(vm: AppViewModel, onOpenConsole: () -> Unit) {
             if (snap != null) Text("Target as reported now: mode ${snap.mode}, product '${snap.product ?: "?"}', slot '${snap.currentSlot ?: "?"}', serial ${vm.displaySerial(snap.serial)}", style = MaterialTheme.typography.bodySmall)
         }
 
-        if (destructive) ConfirmationBox(vm, plan)
+        AnimatedVisibility(
+            visible = destructive,
+            enter = expandVertically(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            ) + fadeIn(tween(200)),
+            exit = shrinkVertically(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            ) + fadeOut(tween(150)),
+        ) {
+            ConfirmationBox(vm, plan)
+        }
 
         val canRun = vm.linkKind == LinkKind.FASTBOOT && !vm.running && plan.isExecutable && confirmationsReady(vm, plan)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

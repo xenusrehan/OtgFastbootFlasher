@@ -1,5 +1,19 @@
 package com.example.otgfastbootflasher.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -85,25 +99,63 @@ fun AppRoot(vm: AppViewModel) {
 
 @Composable
 private fun Content(vm: AppViewModel, screen: Screen, go: (Screen) -> Unit) {
+    var lastError by remember { mutableStateOf("") }
+    vm.errorMessage?.let { lastError = it }
+    var lastStatus by remember { mutableStateOf("") }
+    vm.statusMessage?.let { lastStatus = it }
+
+    val bannerEnter = expandVertically(
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+    ) + fadeIn(tween(200))
+    val bannerExit = shrinkVertically(
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+    ) + fadeOut(tween(150))
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        vm.errorMessage?.let { Notice(it, Tone.BAD) { vm.errorMessage = null } }
-        vm.statusMessage?.let { Notice(it, Tone.NEUTRAL) }
-        if (vm.running && screen != Screen.CONSOLE) Notice("An operation is running. Open the Flashing console to follow it.", Tone.WARN)
-        when (screen) {
-            Screen.DASHBOARD -> DashboardScreen(vm)
-            Screen.CONNECT -> ConnectScreen(vm)
-            Screen.DEVICE -> DeviceScreen(vm)
-            Screen.FIRMWARE -> FirmwareScreen(vm)
-            Screen.PLAN -> PlanScreen(vm) { go(Screen.CONSOLE) }
-            Screen.SIDELOAD -> SideloadScreen(vm) { go(Screen.CONSOLE) }
-            Screen.CONSOLE -> ConsoleScreen(vm) { go(Screen.PLAN) }
-            Screen.TERMINAL -> CommandWindowScreen(vm)
-            Screen.DEBLOATER -> DebloaterScreen(vm)
-            Screen.HISTORY -> HistoryScreen(vm)
-            Screen.SETTINGS -> SettingsScreen(vm)
+        AnimatedVisibility(visible = vm.errorMessage != null, enter = bannerEnter, exit = bannerExit) {
+            Notice(lastError, Tone.BAD) { vm.errorMessage = null }
+        }
+        AnimatedVisibility(visible = vm.statusMessage != null, enter = bannerEnter, exit = bannerExit) {
+            Notice(lastStatus, Tone.NEUTRAL)
+        }
+        AnimatedVisibility(visible = vm.running && screen != Screen.CONSOLE, enter = bannerEnter, exit = bannerExit) {
+            Notice("An operation is running. Open the Flashing console to follow it.", Tone.WARN)
+        }
+        AnimatedContent(
+            targetState = screen,
+            transitionSpec = {
+                val forward = targetState.ordinal >= initialState.ordinal
+                val enterOffset: (Int) -> Int = { full -> if (forward) full / 10 else -full / 10 }
+                val exitOffset: (Int) -> Int = { full -> if (forward) -full / 14 else full / 14 }
+                (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                    slideInHorizontally(tween(240, easing = FastOutSlowInEasing), initialOffsetX = enterOffset) +
+                    scaleIn(tween(240, easing = FastOutSlowInEasing), initialScale = 0.985f)) togetherWith
+                    (fadeOut(tween(150)) + slideOutHorizontally(tween(180), targetOffsetX = exitOffset))
+            },
+            label = "screenTransition",
+        ) { active ->
+            when (active) {
+                Screen.DASHBOARD -> DashboardScreen(vm)
+                Screen.CONNECT -> ConnectScreen(vm)
+                Screen.DEVICE -> DeviceScreen(vm)
+                Screen.FIRMWARE -> FirmwareScreen(vm)
+                Screen.PLAN -> PlanScreen(vm) { go(Screen.CONSOLE) }
+                Screen.SIDELOAD -> SideloadScreen(vm) { go(Screen.CONSOLE) }
+                Screen.CONSOLE -> ConsoleScreen(vm) { go(Screen.PLAN) }
+                Screen.TERMINAL -> CommandWindowScreen(vm)
+                Screen.DEBLOATER -> DebloaterScreen(vm)
+                Screen.HISTORY -> HistoryScreen(vm)
+                Screen.SETTINGS -> SettingsScreen(vm)
+            }
         }
     }
 }

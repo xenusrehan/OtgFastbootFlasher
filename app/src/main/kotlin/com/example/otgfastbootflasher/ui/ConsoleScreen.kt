@@ -3,8 +3,6 @@ package com.example.otgfastbootflasher.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -26,13 +24,14 @@ fun ConsoleScreen(vm: AppViewModel, onOpenPlan: () -> Unit = {}) {
 
         SectionCard(if (vm.running) "Running: ${vm.runTitle}" else "Status") {
             if (vm.running) {
+                StatusPill("IN PROGRESS", Tone.WARN, live = true)
                 Text(vm.phase)
                 val p = vm.progress
                 if (p != null && p.second > 0) {
-                    LinearProgressIndicator(progress = { (p.first.toFloat() / p.second.toFloat()).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    SmoothProgressBar((p.first.toFloat() / p.second.toFloat()).coerceIn(0f, 1f))
                     Text("${formatBytes(p.first)} of ${formatBytes(p.second)} (measured from real USB transfer activity)", style = MaterialTheme.typography.bodySmall)
                 } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    SmoothProgressBar(null)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(onClick = { vm.cancel() }, enabled = vm.cancellable) { Text("Stop") }

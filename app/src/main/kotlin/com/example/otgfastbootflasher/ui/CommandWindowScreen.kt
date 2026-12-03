@@ -3,6 +3,14 @@ package com.example.otgfastbootflasher.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,7 +21,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -122,10 +129,10 @@ fun CommandWindowScreen(vm: AppViewModel) {
                 LinkKind.FASTBOOT -> {
                     val mode = vm.snapshot?.mode?.name ?: "connected"
                     val prod = vm.snapshot?.product ?: "unknown"
-                    StatusPill("Fastboot mode: $mode ($prod)", Tone.OK)
+                    StatusPill("Fastboot mode: $mode ($prod)", Tone.OK, live = true)
                 }
                 LinkKind.ADB -> {
-                    StatusPill("ADB mode: ${vm.adbConnectionState.name.lowercase()}", Tone.OK)
+                    StatusPill("ADB mode: ${vm.adbConnectionState.name.lowercase()}", Tone.OK, live = true)
                 }
                 LinkKind.NONE -> {
                     Text("Connect a phone in ADB (USB Debugging), Fastboot, or FastbootD mode.", style = MaterialTheme.typography.bodySmall)
@@ -133,141 +140,157 @@ fun CommandWindowScreen(vm: AppViewModel) {
             }
         }
 
-        if (vm.commandWindowEnabled) {
-            SectionCard(if (vm.linkKind == LinkKind.ADB) "ADB command" else "Fastboot command") {
-                val hint = if (vm.linkKind == LinkKind.ADB) {
-                    "e.g. adb shell getprop ro.build.display.id, adb logcat -b crash -d, adb reboot bootloader"
-                } else {
-                    "e.g. fastboot flash my_preload_a, resize-logical-partition my_preload_a 469762048, getvar current-slot"
-                }
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it; parseError = null },
-                    label = { Text(if (vm.linkKind == LinkKind.ADB) "ADB command" else "Fastboot command") },
-                    placeholder = { Text(hint) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                parseError?.let { Notice(it, Tone.BAD) }
-                if (vm.linkKind != LinkKind.ADB) {
-                    val img = vm.terminalImage
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(
-                            enabled = !vm.running && !vm.commandRunning,
-                            onClick = {
-                                pendingFlashAfterPick = null
-                                pickTerminalImage.launch(arrayOf("*/*"))
-                            },
-                        ) { Text(if (img == null) "Pick .img file" else "Change .img") }
-                        if (img != null) {
+        AnimatedVisibility(
+            visible = vm.commandWindowEnabled,
+            enter = expandVertically(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            ) + fadeIn(tween(220)),
+            exit = shrinkVertically(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            ) + fadeOut(tween(160)),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionCard(if (vm.linkKind == LinkKind.ADB) "ADB command" else "Fastboot command") {
+                    val hint = if (vm.linkKind == LinkKind.ADB) {
+                        "e.g. adb shell getprop ro.build.display.id, adb logcat -b crash -d, adb reboot bootloader"
+                    } else {
+                        "e.g. fastboot flash my_preload_a, resize-logical-partition my_preload_a 469762048, getvar current-slot"
+                    }
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it; parseError = null },
+                        label = { Text(if (vm.linkKind == LinkKind.ADB) "ADB command" else "Fastboot command") },
+                        placeholder = { Text(hint) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    parseError?.let { Notice(it, Tone.BAD) }
+                    if (vm.linkKind != LinkKind.ADB) {
+                        val img = vm.terminalImage
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(
-                                enabled = !vm.commandRunning,
-                                onClick = { vm.clearTerminalImage() },
-                            ) { Text("Clear .img") }
+                                enabled = !vm.running && !vm.commandRunning,
+                                onClick = {
+                                    pendingFlashAfterPick = null
+                                    pickTerminalImage.launch(arrayOf("*/*"))
+                                },
+                            ) { Text(if (img == null) "Pick .img file" else "Change .img") }
+                            if (img != null) {
+                                OutlinedButton(
+                                    enabled = !vm.commandRunning,
+                                    onClick = { vm.clearTerminalImage() },
+                                ) { Text("Clear .img") }
+                            }
                         }
-                    }
-                    if (img != null) {
-                        val rawInfo = if (img.sparseRawBytes != null) {
-                            "SPARSE · ${formatBytes(img.sizeBytes)} on disk · raw ${img.sparseRawBytes} bytes"
-                        } else {
-                            "RAW · ${formatBytes(img.sizeBytes)} (${img.sizeBytes} bytes)"
-                        }
-                        Notice("Selected image: ${img.name}\n$rawInfo", Tone.NEUTRAL)
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(
-                        enabled = connected && !vm.running && !vm.commandRunning && input.isNotBlank(),
-                        onClick = {
-                            if (vm.linkKind == LinkKind.ADB) {
-                                when (val r = AdbCommandParser.parse(input)) {
-                                    is AdbCommandParseResult.Invalid -> parseError = r.reason
-                                    is AdbCommandParseResult.Valid -> {
-                                        parseError = null
-                                        if (r.command.isDestructive) pendingConfirm = PendingTerminalCommand.Adb(r.command)
-                                        else vm.runAdbTerminalCommand(r.command)
-                                    }
-                                }
+                        if (img != null) {
+                            val rawInfo = if (img.sparseRawBytes != null) {
+                                "SPARSE · ${formatBytes(img.sizeBytes)} on disk · raw ${img.sparseRawBytes} bytes"
                             } else {
-                                when (val r = FastbootCommandParser.parse(input)) {
-                                    is FastbootCommandParseResult.Invalid -> parseError = r.reason
-                                    is FastbootCommandParseResult.Valid -> {
-                                        parseError = null
-                                        val cmd = r.command
-                                        val flashPart = cmd.flashPartition
-                                        if (flashPart != null) {
-                                            when (val gate = FastbootCommandParser.evaluateTerminalFlash(flashPart, vm.selectedProfile, vm.snapshot)) {
-                                                is TerminalFlashGate.Refused -> parseError = gate.reason
-                                                is TerminalFlashGate.AllowedByProfile, is TerminalFlashGate.RequiresOverride -> {
-                                                    val chosen = vm.terminalImage
-                                                    if (chosen != null) {
-                                                        flashOverrideChecked = false
-                                                        val ov = (gate as? TerminalFlashGate.RequiresOverride)?.reason
-                                                        pendingConfirm = PendingTerminalCommand.FastbootFlash(cmd, chosen, overrideReason = ov)
-                                                    } else {
-                                                        pendingFlashAfterPick = cmd
-                                                        pickTerminalImage.launch(arrayOf("*/*"))
+                                "RAW · ${formatBytes(img.sizeBytes)} (${img.sizeBytes} bytes)"
+                            }
+                            Notice("Selected image: ${img.name}\n$rawInfo", Tone.NEUTRAL)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(
+                            enabled = connected && !vm.running && !vm.commandRunning && input.isNotBlank(),
+                            onClick = {
+                                if (vm.linkKind == LinkKind.ADB) {
+                                    when (val r = AdbCommandParser.parse(input)) {
+                                        is AdbCommandParseResult.Invalid -> parseError = r.reason
+                                        is AdbCommandParseResult.Valid -> {
+                                            parseError = null
+                                            if (r.command.isDestructive) pendingConfirm = PendingTerminalCommand.Adb(r.command)
+                                            else vm.runAdbTerminalCommand(r.command)
+                                        }
+                                    }
+                                } else {
+                                    when (val r = FastbootCommandParser.parse(input)) {
+                                        is FastbootCommandParseResult.Invalid -> parseError = r.reason
+                                        is FastbootCommandParseResult.Valid -> {
+                                            parseError = null
+                                            val cmd = r.command
+                                            val flashPart = cmd.flashPartition
+                                            if (flashPart != null) {
+                                                when (val gate = FastbootCommandParser.evaluateTerminalFlash(flashPart, vm.selectedProfile, vm.snapshot)) {
+                                                    is TerminalFlashGate.Refused -> parseError = gate.reason
+                                                    is TerminalFlashGate.AllowedByProfile, is TerminalFlashGate.RequiresOverride -> {
+                                                        val chosen = vm.terminalImage
+                                                        if (chosen != null) {
+                                                            flashOverrideChecked = false
+                                                            val ov = (gate as? TerminalFlashGate.RequiresOverride)?.reason
+                                                            pendingConfirm = PendingTerminalCommand.FastbootFlash(cmd, chosen, overrideReason = ov)
+                                                        } else {
+                                                            pendingFlashAfterPick = cmd
+                                                            pickTerminalImage.launch(arrayOf("*/*"))
+                                                        }
                                                     }
                                                 }
+                                            } else if (cmd.isDestructive) {
+                                                lockRegionChecked = false
+                                                lockOplusChecked = false
+                                                pendingConfirm = PendingTerminalCommand.Fastboot(cmd)
+                                            } else {
+                                                vm.runFastbootTerminalCommand(cmd)
                                             }
-                                        } else if (cmd.isDestructive) {
-                                            lockRegionChecked = false
-                                            lockOplusChecked = false
-                                            pendingConfirm = PendingTerminalCommand.Fastboot(cmd)
-                                        } else {
-                                            vm.runFastbootTerminalCommand(cmd)
                                         }
                                     }
                                 }
-                            }
-                        },
-                    ) { Text(if (vm.commandRunning) "Running..." else "Run") }
-                    if (vm.commandRunning && vm.commandCancellable) {
-                        OutlinedButton(onClick = { vm.cancelTerminalFlash() }) { Text("Cancel") }
+                            },
+                        ) { Text(if (vm.commandRunning) "Running..." else "Run") }
+                        if (vm.commandRunning && vm.commandCancellable) {
+                            OutlinedButton(onClick = { vm.cancelTerminalFlash() }) { Text("Cancel") }
+                        }
+                        OutlinedButton(onClick = { input = ""; parseError = null }, enabled = input.isNotEmpty() && !vm.commandRunning) { Text("Clear input") }
                     }
-                    OutlinedButton(onClick = { input = ""; parseError = null }, enabled = input.isNotEmpty() && !vm.commandRunning) { Text("Clear input") }
-                }
-                if (vm.commandRunning) {
-                    val prog = vm.commandTransferProgress
-                    if (prog != null && prog.second > 0L) {
-                        val frac = (prog.first.toDouble() / prog.second.toDouble()).toFloat().coerceIn(0f, 1f)
-                        LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
-                        Text(
-                            "Transferring: ${formatBytes(prog.first)} / ${formatBytes(prog.second)} (${(frac * 100).toInt()}%)",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    if (vm.commandRunning) {
+                        val prog = vm.commandTransferProgress
+                        if (prog != null && prog.second > 0L) {
+                            val frac = (prog.first.toDouble() / prog.second.toDouble()).toFloat().coerceIn(0f, 1f)
+                            SmoothProgressBar(frac)
+                            Text(
+                                "Transferring: ${formatBytes(prog.first)} / ${formatBytes(prog.second)} (${(frac * 100).toInt()}%)",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        } else {
+                            SmoothProgressBar(null)
+                        }
                     }
-                }
 
-                val quickList = if (vm.linkKind == LinkKind.ADB) ADB_QUICK_COMMANDS else FASTBOOT_QUICK_COMMANDS
-                Text("Quick fill (tap to insert, then press Run):", style = MaterialTheme.typography.bodySmall)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    quickList.forEach { q ->
-                        AssistChip(onClick = { input = q; parseError = null }, label = { Text(q) })
-                    }
-                }
-                if (vm.commandHistory.isNotEmpty()) {
-                    Text("Recent:", style = MaterialTheme.typography.bodySmall)
+                    val quickList = if (vm.linkKind == LinkKind.ADB) ADB_QUICK_COMMANDS else FASTBOOT_QUICK_COMMANDS
+                    Text("Quick fill (tap to insert, then press Run):", style = MaterialTheme.typography.bodySmall)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        vm.commandHistory.forEach { h ->
-                            AssistChip(onClick = { input = h; parseError = null }, label = { Text(h) })
+                        quickList.forEach { q ->
+                            AssistChip(onClick = { input = q; parseError = null }, label = { Text(q) })
+                        }
+                    }
+                    if (vm.commandHistory.isNotEmpty()) {
+                        Text("Recent:", style = MaterialTheme.typography.bodySmall)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            vm.commandHistory.forEach { h ->
+                                AssistChip(onClick = { input = h; parseError = null }, label = { Text(h) })
+                            }
                         }
                     }
                 }
-            }
 
-            SectionCard("Output") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.clearCommandOutput() }, enabled = vm.commandOutput.isNotEmpty() && !vm.commandRunning) {
-                        Text("Clear output")
+                SectionCard("Output") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.clearCommandOutput() }, enabled = vm.commandOutput.isNotEmpty() && !vm.commandRunning) {
+                            Text("Clear output")
+                        }
                     }
-                }
-                if (vm.commandOutput.isEmpty()) {
-                    Text("No commands run yet.")
-                } else {
-                    vm.commandOutput.takeLast(300).forEach { Mono(it) }
+                    if (vm.commandOutput.isEmpty()) {
+                        Text("No commands run yet.")
+                    } else {
+                        vm.commandOutput.takeLast(300).forEach { Mono(it) }
+                    }
                 }
             }
         }

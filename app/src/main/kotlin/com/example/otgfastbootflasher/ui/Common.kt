@@ -1,22 +1,50 @@
 package com.example.otgfastbootflasher.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -32,7 +60,17 @@ fun ScreenTitle(text: String) {
 
 @Composable
 fun SectionCard(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Card(modifier = modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            ),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             content()
@@ -49,17 +87,95 @@ fun KeyValue(label: String, value: String) {
 }
 
 @Composable
-fun StatusPill(text: String, tone: Tone) {
+fun StatusPill(text: String, tone: Tone, live: Boolean = false) {
     val (container, content) = toneColors(tone)
-    Surface(color = container, contentColor = content, shape = RoundedCornerShape(50)) {
-        Text(text, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    val animContainer by animateColorAsState(
+        targetValue = container,
+        animationSpec = tween(durationMillis = 280),
+        label = "pillContainer",
+    )
+    val animContent by animateColorAsState(
+        targetValue = content,
+        animationSpec = tween(durationMillis = 280),
+        label = "pillContent",
+    )
+    Surface(color = animContainer, contentColor = animContent, shape = RoundedCornerShape(50)) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (live) {
+                val pulse = rememberInfiniteTransition(label = "liveDot")
+                val dotAlpha by pulse.animateFloat(
+                    initialValue = 0.35f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                    label = "dotAlpha",
+                )
+                val dotScale by pulse.animateFloat(
+                    initialValue = 0.8f,
+                    targetValue = 1.15f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                    label = "dotScale",
+                )
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .graphicsLayer {
+                            alpha = dotAlpha
+                            scaleX = dotScale
+                            scaleY = dotScale
+                        }
+                        .background(animContent, CircleShape),
+                )
+            }
+            AnimatedContent(
+                targetState = text,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.96f)) togetherWith
+                        fadeOut(tween(140))
+                },
+                label = "pillText",
+            ) { label ->
+                Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            }
+        }
     }
 }
 
 @Composable
 fun Notice(text: String, tone: Tone, modifier: Modifier = Modifier, onDismiss: (() -> Unit)? = null) {
     val (container, content) = toneColors(tone)
-    Surface(color = container, contentColor = content, shape = RoundedCornerShape(12.dp), modifier = modifier.fillMaxWidth()) {
+    val animContainer by animateColorAsState(
+        targetValue = container,
+        animationSpec = tween(durationMillis = 260),
+        label = "noticeContainer",
+    )
+    val animContent by animateColorAsState(
+        targetValue = content,
+        animationSpec = tween(durationMillis = 260),
+        label = "noticeContent",
+    )
+    Surface(
+        color = animContainer,
+        contentColor = animContent,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            ),
+    ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(text, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             if (onDismiss != null) TextButton(onClick = onDismiss) { Text("Dismiss") }
@@ -70,11 +186,47 @@ fun Notice(text: String, tone: Tone, modifier: Modifier = Modifier, onDismiss: (
 /** A destructive action button is visibly different from read-only ones. */
 @Composable
 fun DestructiveButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.96f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "destructiveScale",
+    )
     Button(
         onClick = onClick,
         enabled = enabled,
-        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.surface),
+        interactionSource = interactionSource,
+        modifier = Modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        },
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.surface,
+        ),
     ) { Text(text) }
+}
+
+@Composable
+fun SmoothProgressBar(progress: Float?, modifier: Modifier = Modifier) {
+    val barModifier = modifier
+        .fillMaxWidth()
+        .height(8.dp)
+        .clip(RoundedCornerShape(50))
+    if (progress != null) {
+        val animated by animateFloatAsState(
+            targetValue = progress.coerceIn(0f, 1f),
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            label = "smoothProgress",
+        )
+        LinearProgressIndicator(progress = { animated }, modifier = barModifier)
+    } else {
+        LinearProgressIndicator(modifier = barModifier)
+    }
 }
 
 @Composable
@@ -89,4 +241,4 @@ fun formatBytes(n: Long): String = when {
     else -> "$n B"
 }
 
-fun formatTime(ms: Long): String = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(ms))
+fun formatTime(epochMs: Long): String = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(epochMs))

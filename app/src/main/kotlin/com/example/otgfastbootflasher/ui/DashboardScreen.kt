@@ -3,13 +3,10 @@ package com.example.otgfastbootflasher.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.otgfastbootflasher.AppViewModel
 import com.example.otgfastbootflasher.LinkKind
@@ -26,7 +23,7 @@ fun DashboardScreen(vm: AppViewModel) {
         SectionCard("USB connection") {
             val connected = vm.linkKind != LinkKind.NONE
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusPill(if (connected) "CONNECTED" else "NOT CONNECTED", if (connected) Tone.OK else Tone.NEUTRAL)
+                StatusPill(if (connected) "CONNECTED" else "NOT CONNECTED", if (connected) Tone.OK else Tone.NEUTRAL, live = connected)
                 Text(if (connected) vm.linkLabel else "${vm.usbScan.candidates.size} Fastboot/ADB interface(s) visible")
             }
             KeyValue("Mode", vm.currentMode)
@@ -65,8 +62,7 @@ fun DashboardScreen(vm: AppViewModel) {
                 Text(vm.runTitle)
                 Text(vm.phase)
                 val p = vm.progress
-                if (p != null && p.second > 0) LinearProgressIndicator(progress = { p.first.toFloat() / p.second.toFloat() }, modifier = Modifier.fillMaxWidth())
-                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                SmoothProgressBar(if (p != null && p.second > 0) p.first.toFloat() / p.second.toFloat() else null)
             } else {
                 Text("Idle")
             }

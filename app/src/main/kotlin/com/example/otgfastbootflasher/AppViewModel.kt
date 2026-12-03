@@ -91,6 +91,8 @@ import com.example.otgfastbootflasher.data.AdbKeyStore
 import com.example.otgfastbootflasher.data.HistoryEntry
 import com.example.otgfastbootflasher.data.HistoryStore
 import com.example.otgfastbootflasher.data.ProfileStore
+import com.example.otgfastbootflasher.data.UpdateCleanupReceiver
+import com.example.otgfastbootflasher.data.UpdateDownloadCancelledException
 import com.example.otgfastbootflasher.data.UpdateRepository
 import com.example.otgfastbootflasher.core.update.CurrentBuild
 import com.example.otgfastbootflasher.core.update.UpdateChecker
@@ -108,11 +110,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 enum class LinkKind { NONE, FASTBOOT, ADB }
+
+sealed class UpdateDownloadState {
+    data object Idle : UpdateDownloadState()
+    data class Downloading(val downloadedBytes: Long, val totalBytes: Long) : UpdateDownloadState()
+    data class ReadyToInstall(val file: File, val fileName: String, val build: Int) : UpdateDownloadState()
+    data class Failed(val message: String) : UpdateDownloadState()
+}
 enum class PlanKind { FLASH, RESTORE, PORT_ROM, ERASE, WIPE, UNLOCK, SLOT, REBOOT }
 
 /**
@@ -271,10 +281,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------ app updates (GitHub release, see docs/UPDATES.md)
     private val updateRepository = UpdateRepository()
+    private val updateDownloadCancel = AtomicBoolean(false)
     var autoCheckUpdates by mutableStateOf(prefs.getBoolean("autoCheckUpdates", true)); private set
     var updateStatus by mutableStateOf<UpdateStatus?>(null); private set
     var updateChecking by mutableStateOf(false); private set
     var updateMessage by mutableStateOf<String?>(null); private set
+    var updateDownloadState by mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle); private set
 
     /** False for local builds: the repository name is injected only by GitHub Actions. */
     val updatesConfigured: Boolean get() = UpdateChecker.isValidRepo(BuildConfig.UPDATE_REPO)
@@ -294,7 +306,24 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             try {
                 val release = updateRepository.fetchLatest(repo)
                 val status = UpdateChecker.evaluate(CurrentBuild.parse(BuildConfig.VERSION_NAME), release, BuildConfig.DEBUG, repo)
-                postUi { updateStatus = status; updateChecking = false }
+                val ctx = getApplication<Application>()
+                if (status is UpdateStatus.UpToDate) {
+                    UpdateCleanupReceiver.cleanupCachedUpdates(ctx)
+                }
+                val existingReady = if (status is UpdateStatus.Available) {
+                    val safeName = status.asset.name.substringAfterLast('/').ifBlank { "update.apk" }
+                    val candidate = File(UpdateCleanupReceiver.updatesDir(ctx), safeName)
+                    if (candidate.isFile && candidate.length() > 0L) {
+                        UpdateDownloadState.ReadyToInstall(candidate, safeName, status.build)
+                    } else null
+                } else null
+                postUi {
+                    updateStatus = status
+                    updateChecking = false
+                    if (updateDownloadState !is UpdateDownloadState.Downloading) {
+                        updateDownloadState = existingReady ?: UpdateDownloadState.Idle
+                    }
+                }
             } catch (e: Exception) {
                 postUi {
                     updateChecking = false
@@ -302,6 +331,50 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    /** Downloads the release APK inside the app, verifies its SHA-256, and prepares it for installation. */
+    fun downloadUpdate(available: UpdateStatus.Available) {
+        val repo = BuildConfig.UPDATE_REPO
+        if (!UpdateChecker.isValidRepo(repo)) return
+        if (updateDownloadState is UpdateDownloadState.Downloading) return
+        updateDownloadCancel.set(false)
+        updateMessage = null
+        updateDownloadState = UpdateDownloadState.Downloading(0L, available.asset.size)
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            val dir = UpdateCleanupReceiver.updatesDir(ctx)
+            UpdateCleanupReceiver.cleanupCachedUpdates(ctx)
+            val safeName = available.asset.name.substringAfterLast('/').ifBlank { "update.apk" }
+            val dest = File(dir, safeName)
+            try {
+                val downloaded = updateRepository.downloadApk(
+                    url = available.asset.url,
+                    repo = repo,
+                    destFile = dest,
+                    expectedSha256 = available.sha256,
+                    cancelled = { updateDownloadCancel.get() },
+                    onProgress = { done, total ->
+                        postUi {
+                            if (updateDownloadState is UpdateDownloadState.Downloading) {
+                                updateDownloadState = UpdateDownloadState.Downloading(done, total)
+                            }
+                        }
+                    },
+                )
+                postUi {
+                    updateDownloadState = UpdateDownloadState.ReadyToInstall(downloaded, safeName, available.build)
+                }
+            } catch (_: UpdateDownloadCancelledException) {
+                postUi { updateDownloadState = UpdateDownloadState.Idle }
+            } catch (e: Exception) {
+                postUi { updateDownloadState = UpdateDownloadState.Failed(e.message ?: "Download failed.") }
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadCancel.set(true)
     }
 
     // ------------------------------------------------------------------ plan draft and confirmations
@@ -377,6 +450,14 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         reloadProfiles()
         if (autoCheckUpdates) checkForUpdates(manual = false)
         viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            val lastInstalled = prefs.getString("lastInstalledVersion", null)
+            if (lastInstalled != BuildConfig.VERSION_NAME) {
+                UpdateCleanupReceiver.cleanupCachedUpdates(ctx)
+                prefs.edit().putString("lastInstalledVersion", BuildConfig.VERSION_NAME).apply()
+            } else {
+                UpdateCleanupReceiver.cleanupPartialUpdates(ctx)
+            }
             val saved = historyStore.load()
             importer.clearTemporaryFiles()
             postUi { history.addAll(0, saved) }

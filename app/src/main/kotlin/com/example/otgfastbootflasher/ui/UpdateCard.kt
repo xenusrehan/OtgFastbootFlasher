@@ -1,9 +1,19 @@
 package com.example.otgfastbootflasher.ui
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -11,12 +21,19 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import com.example.otgfastbootflasher.AppViewModel
 import com.example.otgfastbootflasher.BuildConfig
+import com.example.otgfastbootflasher.UpdateDownloadState
 import com.example.otgfastbootflasher.core.update.UpdateStatus
+import java.io.File
 
 /** Shown at the top of the Dashboard only when a newer build has been published. */
 @Composable
@@ -27,14 +44,52 @@ fun UpdateBanner(vm: AppViewModel) {
     }
 }
 
+private fun launchApkInstall(
+    context: Context,
+    apkFile: File,
+    onNeedInstallPermission: () -> Unit,
+    onError: (String) -> Unit,
+) {
+    if (!apkFile.isFile) {
+        onError("The downloaded APK is no longer available. Please download it again.")
+        return
+    }
+    if (!context.packageManager.canRequestPackageInstalls()) {
+        try {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            onNeedInstallPermission()
+        } catch (_: ActivityNotFoundException) {
+            onError("Enable 'Install unknown apps' for OTG Fastboot Flasher in Android Settings, then tap Install update again.")
+        }
+        return
+    }
+    try {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updateprovider", apkFile)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        onError("Could not launch installer: ${e.message ?: e.javaClass.simpleName}")
+    }
+}
+
 @Composable
 fun UpdateCard(vm: AppViewModel) {
     val context = LocalContext.current
+    var installHint by remember { mutableStateOf<String?>(null) }
+
     fun open(url: String) {
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (e: ActivityNotFoundException) {
-            vm.errorMessage = "No app on this tablet can open $url"
+        } catch (_: ActivityNotFoundException) {
+            vm.errorMessage = "No app on this device can open $url"
         }
     }
 
@@ -47,7 +102,10 @@ fun UpdateCard(vm: AppViewModel) {
                 Switch(checked = vm.autoCheckUpdates, onCheckedChange = { vm.updateAutoCheck(it) })
                 Text("Check for a new version when the app starts")
             }
-            OutlinedButton(onClick = { vm.checkForUpdates(manual = true) }, enabled = !vm.updateChecking) {
+            OutlinedButton(
+                onClick = { installHint = null; vm.checkForUpdates(manual = true) },
+                enabled = !vm.updateChecking && vm.updateDownloadState !is UpdateDownloadState.Downloading,
+            ) {
                 Text(if (vm.updateChecking) "Checking..." else "Check for updates now")
             }
             vm.updateMessage?.let { Notice(it, Tone.BAD) }
@@ -64,14 +122,93 @@ fun UpdateCard(vm: AppViewModel) {
                     st.sha256?.let { Text("SHA-256: $it", style = MaterialTheme.typography.bodySmall) }
                     if (!st.comparable) Notice("This build has no build number (it was not made by GitHub), so the app cannot tell whether the published one is newer.", Tone.WARN)
                     if (st.notes.isNotBlank()) Text(st.notes, style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { open(st.asset.url) }) { Text("Download") }
-                        st.pageUrl?.let { page -> OutlinedButton(onClick = { open(page) }) { Text("Release page") } }
+
+                    AnimatedContent(
+                        targetState = vm.updateDownloadState,
+                        transitionSpec = {
+                            (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                                slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 10 }) togetherWith
+                                fadeOut(tween(140))
+                        },
+                        contentKey = { it::class },
+                        label = "updateDownloadState",
+                    ) { dlState ->
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            when (dlState) {
+                                UpdateDownloadState.Idle -> {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = { installHint = null; vm.downloadUpdate(st) }) {
+                                            Text("Download update")
+                                        }
+                                        st.pageUrl?.let { page ->
+                                            OutlinedButton(onClick = { open(page) }) { Text("Release page") }
+                                        }
+                                    }
+                                }
+                                is UpdateDownloadState.Downloading -> {
+                                    StatusPill("DOWNLOADING", Tone.WARN, live = true)
+                                    val frac = if (dlState.totalBytes > 0L) {
+                                        (dlState.downloadedBytes.toDouble() / dlState.totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
+                                    } else null
+                                    SmoothProgressBar(frac)
+                                    val progressLabel = if (dlState.totalBytes > 0L) {
+                                        "${formatBytes(dlState.downloadedBytes)} / ${formatBytes(dlState.totalBytes)} (${((frac ?: 0f) * 100).toInt()}%)"
+                                    } else {
+                                        "${formatBytes(dlState.downloadedBytes)} downloaded..."
+                                    }
+                                    Text(progressLabel, style = MaterialTheme.typography.bodySmall)
+                                    OutlinedButton(onClick = { vm.cancelUpdateDownload() }) { Text("Cancel") }
+                                }
+                                is UpdateDownloadState.ReadyToInstall -> {
+                                    StatusPill("READY TO INSTALL", Tone.OK)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = {
+                                                installHint = null
+                                                launchApkInstall(
+                                                    context = context,
+                                                    apkFile = dlState.file,
+                                                    onNeedInstallPermission = {
+                                                        installHint = "Allow 'Install unknown apps' for OTG Fastboot Flasher, then return here and tap Install update again."
+                                                    },
+                                                    onError = { msg -> vm.errorMessage = msg },
+                                                )
+                                            },
+                                        ) {
+                                            Text("Install update")
+                                        }
+                                        OutlinedButton(onClick = { installHint = null; vm.downloadUpdate(st) }) {
+                                            Text("Re-download")
+                                        }
+                                    }
+                                    Text(
+                                        "Verified and ready. The downloaded APK is deleted automatically once installation completes.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                is UpdateDownloadState.Failed -> {
+                                    Notice(dlState.message, Tone.BAD)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = { installHint = null; vm.downloadUpdate(st) }) {
+                                            Text("Retry download")
+                                        }
+                                        st.pageUrl?.let { page ->
+                                            OutlinedButton(onClick = { open(page) }) { Text("Release page") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    Text("The download opens in your browser. Android installs it only if it is signed with the same key as this app, then asks you to confirm.", style = MaterialTheme.typography.bodySmall)
+
+                    installHint?.let { Notice(it, Tone.WARN) { installHint = null } }
+                    Text(
+                        "Updates are downloaded directly from GitHub Releases, verified against SHA-256, and installed via Android's package installer (signed with the same key).",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }
-        Text("This is the only thing in the app that uses the network: one request to GitHub that sends no device, firmware or log data.", style = MaterialTheme.typography.bodySmall)
+        Text("This is the only thing in the app that uses the network: checking and downloading signed releases from GitHub with no device, firmware or log data sent.", style = MaterialTheme.typography.bodySmall)
     }
 }
