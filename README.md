@@ -1,32 +1,54 @@
 # OTG Fastboot Flasher
 
 An Android tablet app that talks to a **separate Android phone over a USB OTG cable** using the documented Fastboot
-and FastbootD protocols, read-only ADB queries, a **two-phase Stock ROM Restore planner**, and a distinct
-**Recovery / ADB Sideload** workflow (`sideload-host`). It is a clean-room project guided by the *observable behaviour*
-of a Windows "Fastboot Firmware Flasher" utility; no code from that program is used (its source was never recovered).
+and FastbootD protocols, ADB, a **two-phase Stock ROM Restore planner**, a **Port ROM** flasher for `super.img`
+packages, a distinct **Recovery / ADB Sideload** workflow (`sideload-host`), an opt-in **ADB & Fastboot command
+terminal**, an **ADB debloater** and **in-app updates**. It is a clean-room project guided by the *observable
+behaviour* of a Windows "Fastboot Firmware Flasher" utility; no code from that program is used (its source was never
+recovered).
 
-> **Safety first.** Flashing, logical-partition management, erasing, unlocking, and recovery sideloading are gated by
-> safety policies that cannot be bypassed from the UI. Flashing or sideloading the wrong package can permanently brick a
+Current version: **1.4.0** (see `version.properties`). Licence: GPL-3.0 (see the end of this file).
+
+> **Safety first.** The guided workflows (Stock Restore, Port ROM, Delete data, Sideload) send every flash,
+> logical-partition, erase, unlock and sideload step through safety policies in the engine that the UI cannot bypass.
+> The **command terminal is different by design**: it runs commands outside `SafetyPolicy`, with its own confirmation
+> dialogs and checks (see "Command terminal" below). Flashing or sideloading the wrong package can permanently brick a
 > phone. Read `KNOWN_LIMITATIONS.md` before use.
+
+## What the app can do
+
+| Screen | What it is for |
+|---|---|
+| **Dashboard / Connect device / Device information** | USB OTG connection, descriptor-based interface detection, device identity (Bootloader, FastbootD, Recovery), profile matching, update banner. |
+| **Firmware selection** | Pick an OTA `.zip` (with `payload.bin`), a firmware folder, or a Port ROM package; shows SHA-256 values and lets you compare against one you paste. |
+| **Operation plan** | Stock Restore (two phases + optional radio phase), Port ROM flash, Delete data, USB cable test, with pause/resume. |
+| **Recovery / Sideload** | `sideload-host` flashing of recovery-flashable ROM ZIPs with strict package gating. |
+| **Flashing console** | Live progress, per-step results and redacted log. |
+| **Command terminal** | Opt-in Fastboot and ADB command line (see below). |
+| **ADB debloater** | Lists installed packages with a risk rating and lets you remove, disable or restore them for user 0. |
+| **Operation history** | Past runs and their outcome. |
+| **Settings and diagnostics** | App updates, redacted log export, version and licence information. |
 
 ## Verification status (read this first)
 
-This project was written in an environment that could not reach the Android SDK or Maven repositories, so:
-
 | Part | Status |
 |---|---|
-| `core/` (Fastboot & FastbootD logical-partition protocol, Fastboot CLI parser, ADB & `sideload-host` protocol, transition coordinator, safety policies, firmware & on-demand `payload.bin` staging, `RestorePlanner`, operation & sideload engines) | **Compiled and verified in GitHub Actions CI (unit & safety tests passing under `allWarningsAsErrors = true`; run the test task for the current count).** |
-| `app/` (USB OTG host, single-pass SAF `payload.bin` import, Compose UI including Stock Restore, `SideloadScreen`, and `CommandWindowScreen` Fastboot terminal) | **Compiled and signed in GitHub Actions CI (`v0.7.0`, `versionCode=24`).** |
-| Real-device behaviour (USB OTG, Fastboot/FastbootD/Recovery transitions, stock restore, wipe, cable test, ADB sideload, bootloader commands & relocking) | **Verified end-to-end on physical OnePlus Nord 4 (`CPH2661`, `pineapple` / `OP5E93L1` / `ossi`) by the project owner (2026-11-24):** custom ROM ADB sideload, 256 MiB USB cable test (32.2 MB/s), full two-phase stock OxygenOS restore across all 15 logical partitions (up to 3.07 GB), FastbootD `userdata`/`metadata` wipe, clean boot into stock OxygenOS, full official OTA install, and **bootloader relock (`fastboot flashing lock`) with clean locked-state boot**. |
+| `core/` (Fastboot & FastbootD protocol, command parsers, ADB & `sideload-host`, transition coordinator, safety policies, firmware & `payload.bin` staging, `RestorePlanner`, `PortRomPlanner`, engines) | **Built and tested by GitHub Actions on every push (unit and safety tests under `allWarningsAsErrors = true`; 401 core tests at version 1.4.0, run the test task for the current count).** |
+| `app/` (USB OTG host, SAF import, Compose UI, view model, updater) | **Compiled and signed by GitHub Actions.** The UI code is not covered by unit tests. |
+| Real-device behaviour on the OnePlus Nord 4 **`CPH2661`** (`pineapple` / `OP5E93L1` / `ossi`), reported by the project owner | Custom ROM ADB sideload; 256 MiB USB cable test (32.2 MB/s); full two-phase stock OxygenOS restore across all 15 logical partitions (up to 3.07 GB); FastbootD `userdata`/`metadata` wipe; boot into stock OxygenOS; full official OTA install; **bootloader relock with clean locked-state boot**. After a restore, the stock Camera crashed and Play certification failed because zero-filled 4096-byte `my_company`/`my_preload` placeholders could not mount; flashing genuine factory images of both partitions in FastbootD (terminal `fastboot flash`) fixed both. |
+| **Not verified on hardware** | Port ROM mode; the built-in `my_company`/`my_preload` switch (in particular the `my_preload` stub with a **locked** bootloader); flashing images larger than 4 GiB; the ADB debloater; in-app update download and install; the terminal flash gate (profile allowlist and override); **`CPH2663`** (Global/EU) and every other phone. |
 
-Nothing in this repository claims a build, test run or real-device verification that did not happen.
+Nothing in this repository claims a build, test run or real-device verification that did not happen. Only one phone
+model has ever been tested, by one person, so treat every feature as experimental.
 
 ## Build
 
 ### Option A: GitHub Actions (no local tools)
 1. Push this folder to a GitHub repository.
 2. Open **Actions → Build and test**. It runs the core tests, then builds the debug and signed release APKs and publishes the `builds` release.
-3. Download the artifact or release APK, install on the tablet, and verify the checksum.
+3. Download the artifact or release APK, install on the tablet, and verify the checksum. For updates that install over
+   the previous build you need a persistent signing key (`docs/CI_SIGNING.md`); the in-app updater reads the `builds`
+   release (`docs/UPDATES.md`).
 
 ### Option B: Android Studio
 Open this folder, let Gradle sync, run the `app` configuration. Requires JDK 17 and the Android SDK (API 35).
@@ -66,12 +88,13 @@ core/   plain Kotlin/JVM, no Android dependency, unit-tested against fake Fastbo
   device/      DeviceSnapshot, DeviceProfile (+ strict parser), PartitionClasses, DeviceTransitionCoordinator, ProfileMatcher
   firmware/    ZIP inspection, SHA-256, manifests, FirmwareLoader, PayloadBinExtractor, PayloadPartitionImageSource, RecoveryZipLoader
   safety/      SafetyPolicy, SideloadSafetyPolicy, IdentityVerifier, models   <- the gatekeepers
-  operations/  OperationPlan, RestorePlanner, OperationEngine, SideloadEngine, reports, state machine
-  adb/         ADB framing, AUTH + RSA key, AdbClient, RecoveryIdentityReader, AdbSideloadClient
+  operations/  OperationPlan, RestorePlanner, PortRomPlanner, FastbootScriptParser, OplusLockCheck, OperationEngine, SideloadEngine, reports, state machine
+  adb/         ADB framing, AUTH + RSA key, AdbClient, AdbCommandParser, AdbDebloaterCatalog, RecoveryIdentityReader, AdbSideloadClient
   usb/         descriptor-based interface selection
-  update/      in-app GitHub release update checker
+  update/      GitHub release update checker (version comparison, trusted-URL check)
   logging/     redaction + in-memory log
-app/    Android: USB host, SAF import, Compose UI (including Stock Restore and Recovery / Sideload screens), view model
+app/    Android: USB host, SAF import, Compose UI (Stock Restore, Port ROM, terminal, debloater, Recovery / Sideload), view model, in-app updater (data/)
+        assets/oplus/  two proprietary vendor partition images (see THIRD_PARTY_NOTICES.md)
 profiles/ device compatibility profiles bundled as assets
 ```
 See `docs/SAFETY_ARCHITECTURE.md` for how the safety rules are enforced in code, `docs/DEVICE_PROFILES.md` for the profile
@@ -105,7 +128,74 @@ format, `docs/TESTING.md` for the test map, `KNOWN_LIMITATIONS.md` and `SUPPORTE
 3. **Delete data (`PlanKind.WIPE`, verified on Nord 4)**: erases `userdata` then `metadata` (with erase + backup confirmations) and offers reboot to system or recovery on the post-flash Finish card.
 4. **USB Cable test (`0.6.0`, verified on Nord 4 at 32.2 MB/s)**: sends 256 MiB of incompressible test data via `download:` only (zero storage writes) and reports average and slowest-round MB/s.
 5. **Buffered 64 MiB FastbootD sparse chunking (`0.6.2` – `0.6.3`, verified on Nord 4)**: buffers `downloadUnchecked` into full 16 KiB USB Bulk-OUT writes (preventing standalone 28 B / 12 B sparse header short packets from stalling `fastbootd`) with a 64 MiB piece cap and 20 s write timeout. Verified end-to-end across all 15 logical partitions up to 3.07 GB (`my_stock_a`).
-6. **Opt-in Fastboot terminal (`0.7.0`, verified with bootloader lock)**: a dedicated **Fastboot terminal** tab behind an explicit enable switch supporting full Fastboot CLI syntax (`getvar`, `reboot [bootloader|fastboot|recovery]`, `flashing lock/unlock/get_unlock_ability`, `set_active`, `erase`, `create/resize/delete-logical-partition`, `snapshot-update`, `oem`, and `raw`). Read-only commands run immediately; destructive commands show a confirmation dialog displaying the exact wire command and warning before sending. Single-image `fastboot flash` is available in the terminal since 1.1.0 and is gated by a name blocklist, profile identity check and allowlist/override (see `KNOWN_LIMITATIONS.md`); multi-step restores stay in the **Operation plan** tab under `SafetyPolicy`.
+6. **Opt-in ADB & Fastboot terminal (`0.7.0`+, verified with bootloader lock)**: runs direct Fastboot/ADB commands and gated single-image `fastboot flash` behind an explicit enable switch; see **Command terminal (Fastboot and ADB)** below.
+
+## Command terminal, ADB debloater and OPLUS partitions
+
+### Command terminal (Fastboot and ADB)
+The **Command terminal** tab sits behind an explicit enable switch and runs commands **outside `SafetyPolicy`**.
+- **Fastboot**: `getvar`, `reboot [bootloader|fastboot|recovery]`, `flashing lock/unlock/get_unlock_ability`, `set_active`,
+  `erase`, `create/resize/delete-logical-partition`, `snapshot-update`, `oem` and `raw`. Destructive commands ask for
+  confirmation first. `fastboot flashing lock` also asks you to confirm the region
+  (a cross-region ROM must never be locked).
+- **ADB**: `adb shell ...` or a bare shell command, `adb reboot [bootloader|fastboot|recovery|sideload]`, and
+  `adb logcat` (dumps and exits unless you pass your own flags). Shell commands that match the app's list of state-changing patterns (for example `settings put`, `setprop`) are flagged
+  as outside `SafetyPolicy` and ask for confirmation. One pair of matching outer quotes around the whole
+  shell command is removed (`1.1.2`).
+- **Single-image `fastboot flash <partition>`** (gate added in `1.1.1`/`1.1.2`): pick an image with Android's
+  file picker; images are split automatically (64 MiB pieces in FastbootD) and can be cancelled until the first piece is
+  written. Raw UFS LUNs (`sda`-`sdf`), the boot chain and calibration/IMEI partitions are always refused. With a profile
+  loaded, the connected phone must match the profile and the partition must be on its flash allowlist, otherwise you
+  must tick an override box; with no profile, every flash needs the override box. The allowlist guards partition
+  *names*, not whether the *image* is right for the partition.
+- **Lock check** (`1.3.2`): before `flashing lock` the dialog uses the last FastbootD scan of the same phone to warn when
+  `my_company`/`my_preload` are missing or placeholder-sized, when there was no scan, or when the built-in `my_preload`
+  stub is installed; each requires an extra confirmation.
+
+### ADB debloater
+Lists installed packages with a risk rating (Recommended, Advanced, Expert, Unlisted) and can, for user 0
+only, uninstall (`pm uninstall -k --user 0`), disable (`pm disable-user`) or restore a package. The ratings come from a built-in
+catalogue; they are guidance, not a guarantee. Removing system packages can break your phone.
+
+### OPLUS `my_company` / `my_preload`
+OnePlus stock OTAs do not contain these two partitions. If a custom ROM removed them, `/product` overlays fail to mount
+and the stock Camera and Play certification break. **Zero-filled placeholders are wrong**: they are exactly what broke the
+owner's phone, and the app no longer creates them.
+- The restore plan now warns when `my_company`/`my_preload` are missing or 4096 bytes or smaller (it never creates them).
+- The proper fix is to flash your own model's **genuine factory images** in FastbootD before updating or relocking.
+- `1.2.0` adds an opt-in, off-by-default switch that adds the built-in `my_company.img` (empty) and `my_preload.img`
+  (stub, from another OnePlus India model, **untested with a locked bootloader**) only for partitions detected as
+  missing. It resets on disconnect and when new firmware is chosen.
+
+## Port ROM mode (1.3.0 – 1.3.1)
+A package that contains `super.img`, or a parseable `.bat`/`.sh` Fastboot script, is opened in **Port ROM** mode instead
+of Stock Restore.
+- Scripts are **parsed as text and never executed**. Understood lines become flash steps; anything not understood is
+  listed in the skipped notes. Critical partitions, `--slot=all` and anything off the profile allowlist are skipped, and a
+  referenced image that is missing blocks the plan.
+- Without a script the standard order is `vbmeta*` -> `super` -> `init_boot`/`boot`. If the package has both
+  `init_boot.img` and `init_boot_stock.img` you choose **Rooted** or **Stock**.
+- A script variable such as `%IMG%` or `$IMG` is only resolved for `init_boot*`.
+- Slot switching and data wipe are shown as separate steps, because a plan may contain only one kind of destructive step.
+- Every step still runs through `SafetyPolicy`. **Never lock the bootloader on a Port ROM.** Flashing `super.img`
+  replaces the whole `super` partition, including `my_company`/`my_preload`.
+- Image size limit is 32 GiB (`1.3.0`) so a large `super.img` can be selected; flashing over 4 GiB has not been tested on hardware.
+
+## In-app updates (1.4.0)
+Settings and diagnostics, and a banner on the Dashboard, tell you when a newer build exists in the repository's `builds`
+release (`docs/UPDATES.md`). A newer build is only suggested when one is found.
+- The app downloads the APK itself into private app cache (`cache/updates/`, HTTPS from
+  `github.com/<repo>/releases/download/...`, HTTPS-only redirects up to 5 hops, 100 MiB limit), verifies its SHA-256
+  against the value published in the release notes when one is there, and then hands it to Android's package installer.
+  Android asks you to allow "Install unknown apps" for this app the first time.
+- Once Android finishes installing the update, the cached APK is deleted automatically (`MY_PACKAGE_REPLACED` receiver,
+  with a startup cleanup fallback).
+- **Play Protect note**: Because this is a sideloaded app distributed via GitHub Releases that requests
+  `REQUEST_INSTALL_PACKAGES` for its in-app updater, Google Play Protect may display a false-positive warning on
+  install (tap **More details -> Install anyway**). The full source is public under GPL-3.0, and every release includes
+  a `SHA256SUMS.txt` file you can verify.
+- The repository must be public: the app sends no login or token.
+- Android only accepts an update signed with the same key as the installed app (`docs/CI_SIGNING.md`).
 
 ## Recovery / ADB Sideload feature
 
@@ -117,8 +207,15 @@ The **Recovery / Sideload** workflow (`SideloadScreen`, `RecoveryIdentityReader`
 4. **Disconnect/reconnect transition tracking across Fastboot, Fastbootd, and Recovery**.
 5. **Strict compatibility & package-type gating**.
 
+## Community
+Questions, bug reports and testing feedback: [OTG Fastboot Flasher on Telegram](https://t.me/otgfastbootflasher) or
+GitHub Issues.
+
 ## Privacy
-The manifest declares the INTERNET permission for one purpose only: asking GitHub whether a newer build exists (`docs/UPDATES.md`). That single request sends no device identifier, firmware content or log, and `UpdateRepository.kt` is the only network code in the app.
+The manifest declares two special permissions. **INTERNET** is used for the update check and the in-app APK download
+(`docs/UPDATES.md`); no device identifier, firmware content, log, account or token is ever sent, and `UpdateRepository.kt`
+is the only network code in the app. **REQUEST_INSTALL_PACKAGES** lets the app hand a downloaded update to Android's
+installer, which still shows its own confirmation screen.
 Logs are redacted (serials masked) and exported only when you press "Save redacted log as file".
 
 ## Licence
