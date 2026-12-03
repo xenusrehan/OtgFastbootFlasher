@@ -122,4 +122,6 @@ The manifest declares the INTERNET permission for one purpose only: asking GitHu
 Logs are redacted (serials masked) and exported only when you press "Save redacted log as file".
 
 ## Licence
-No licence has been chosen for this project's own code. Third-party components are listed in `THIRD_PARTY_NOTICES.md`.
+Copyright (C) 2026 Md Rehan Fazal (xenusrehan).
+
+Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see `LICENSE`. Forks and modified builds must preserve copyright/attribution notices and release their full source code under GPL-3.0. Proprietary vendor partition images in `app/src/main/assets/oplus/` are excluded and documented separately in `THIRD_PARTY_NOTICES.md`.
