@@ -1,5 +1,11 @@
 package com.example.otgfastbootflasher.ui
 
+import androidx.annotation.RawRes
+import com.airbnb.lottie.compose.LottieAnimation
+import com.airbnb.lottie.compose.LottieCompositionSpec
+import com.airbnb.lottie.compose.LottieConstants
+import com.airbnb.lottie.compose.animateLottieCompositionAsState
+import com.airbnb.lottie.compose.rememberLottieComposition
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -209,6 +215,27 @@ fun DestructiveButton(text: String, enabled: Boolean, onClick: () -> Unit) {
             contentColor = MaterialTheme.colorScheme.surface,
         ),
     ) { Text(text) }
+}
+
+
+@Composable
+fun AppLottie(
+    @RawRes resId: Int,
+    modifier: Modifier = Modifier,
+    iterations: Int = LottieConstants.IterateForever,
+    speed: Float = 1f,
+) {
+    val composition by rememberLottieComposition(LottieCompositionSpec.RawRes(resId))
+    val progress by animateLottieCompositionAsState(
+        composition = composition,
+        iterations = iterations,
+        speed = speed,
+    )
+    LottieAnimation(
+        composition = composition,
+        progress = { progress },
+        modifier = modifier,
+    )
 }
 
 @Composable

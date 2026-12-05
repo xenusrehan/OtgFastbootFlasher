@@ -3,6 +3,7 @@ package com.example.otgfastbootflasher.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -11,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.otgfastbootflasher.AppViewModel
+import com.example.otgfastbootflasher.R
 import com.example.otgfastbootflasher.LinkKind
 import com.example.otgfastbootflasher.core.operations.OverallStatus
 import com.example.otgfastbootflasher.core.operations.StepStatus
@@ -24,8 +26,13 @@ fun ConsoleScreen(vm: AppViewModel, onOpenPlan: () -> Unit = {}) {
 
         SectionCard(if (vm.running) "Running: ${vm.runTitle}" else "Status") {
             if (vm.running) {
-                StatusPill("IN PROGRESS", Tone.WARN, live = true)
-                Text(vm.phase)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AppLottie(resId = R.raw.lottie_flashing_chip, modifier = Modifier.size(64.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        StatusPill("IN PROGRESS", Tone.WARN, live = true)
+                        Text(vm.phase)
+                    }
+                }
                 val p = vm.progress
                 if (p != null && p.second > 0) {
                     SmoothProgressBar((p.first.toFloat() / p.second.toFloat()).coerceIn(0f, 1f))
@@ -46,6 +53,14 @@ fun ConsoleScreen(vm: AppViewModel, onOpenPlan: () -> Unit = {}) {
 
         vm.lastReport?.let { r ->
             SectionCard("Last Fastboot result") {
+                val resLottie = when (r.overall) {
+                    OverallStatus.SUCCEEDED -> R.raw.lottie_flash_success
+                    OverallStatus.FAILED, OverallStatus.UNCONFIRMED -> R.raw.lottie_flash_error
+                    else -> null
+                }
+                if (resLottie != null) {
+                    AppLottie(resId = resLottie, modifier = Modifier.size(56.dp), iterations = 1)
+                }
                 when (r.overall) {
                     OverallStatus.SUCCEEDED -> StatusPill("SUCCEEDED - every step acknowledged and checked", Tone.OK)
                     OverallStatus.BLOCKED -> StatusPill("BLOCKED by the safety policy - nothing was sent", Tone.WARN)
@@ -62,6 +77,14 @@ fun ConsoleScreen(vm: AppViewModel, onOpenPlan: () -> Unit = {}) {
 
         vm.lastSideloadReport?.let { sr ->
             SectionCard("Last Recovery / ADB Sideload result") {
+                val slLottie = when (sr.status) {
+                    OverallStatus.SUCCEEDED -> R.raw.lottie_flash_success
+                    OverallStatus.FAILED, OverallStatus.UNCONFIRMED -> R.raw.lottie_flash_error
+                    else -> null
+                }
+                if (slLottie != null) {
+                    AppLottie(resId = slLottie, modifier = Modifier.size(56.dp), iterations = 1)
+                }
                 when (sr.status) {
                     OverallStatus.SUCCEEDED -> StatusPill("SUCCEEDED - recovery reported DONEDONE", Tone.OK)
                     OverallStatus.BLOCKED -> StatusPill("BLOCKED by sideload safety policy - nothing was sent", Tone.WARN)

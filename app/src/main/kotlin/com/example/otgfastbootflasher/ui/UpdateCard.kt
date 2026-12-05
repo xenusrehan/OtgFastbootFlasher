@@ -15,6 +15,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -26,10 +27,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.otgfastbootflasher.AppViewModel
+import com.example.otgfastbootflasher.R
 import com.example.otgfastbootflasher.BuildConfig
 import com.example.otgfastbootflasher.UpdateDownloadState
 import com.example.otgfastbootflasher.core.update.UpdateStatus
@@ -146,7 +149,10 @@ fun UpdateCard(vm: AppViewModel) {
                                     }
                                 }
                                 is UpdateDownloadState.Downloading -> {
-                                    StatusPill("DOWNLOADING", Tone.WARN, live = true)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        AppLottie(resId = R.raw.lottie_update_download, modifier = Modifier.size(48.dp))
+                                        StatusPill("DOWNLOADING", Tone.WARN, live = true)
+                                    }
                                     val frac = if (dlState.totalBytes > 0L) {
                                         (dlState.downloadedBytes.toDouble() / dlState.totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
                                     } else null
@@ -160,7 +166,12 @@ fun UpdateCard(vm: AppViewModel) {
                                     OutlinedButton(onClick = { vm.cancelUpdateDownload() }) { Text("Cancel") }
                                 }
                                 is UpdateDownloadState.ReadyToInstall -> {
-                                    StatusPill(if (dlState.verified) "READY TO INSTALL" else "READY, NOT VERIFIED", if (dlState.verified) Tone.OK else Tone.WARN)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        if (dlState.verified) {
+                                            AppLottie(resId = R.raw.lottie_flash_success, modifier = Modifier.size(48.dp), iterations = 1)
+                                        }
+                                        StatusPill(if (dlState.verified) "READY TO INSTALL" else "READY, NOT VERIFIED", if (dlState.verified) Tone.OK else Tone.WARN)
+                                    }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(
                                             onClick = {
@@ -192,7 +203,10 @@ fun UpdateCard(vm: AppViewModel) {
                                     }
                                 }
                                 is UpdateDownloadState.Failed -> {
-                                    Notice(dlState.message, Tone.BAD)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        AppLottie(resId = R.raw.lottie_flash_error, modifier = Modifier.size(44.dp), iterations = 1)
+                                        Notice(dlState.message, Tone.BAD, modifier = Modifier.weight(1f))
+                                    }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(onClick = { installHint = null; vm.downloadUpdate(st) }) {
                                             Text("Retry download")
