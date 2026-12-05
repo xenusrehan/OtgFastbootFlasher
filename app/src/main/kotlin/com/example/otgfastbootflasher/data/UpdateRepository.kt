@@ -59,7 +59,7 @@ class UpdateRepository {
 
     /**
      * Downloads a GitHub release APK into [destFile], following HTTPS-only redirects (GitHub CDN),
-     * reporting live progress, and verifying [expectedSha256] when supplied.
+     * reporting live progress, and verifying [expectedSha256] when supplied (a null or blank value skips the check).
      */
     fun downloadApk(
         url: String,
@@ -101,6 +101,8 @@ class UpdateRepository {
                     conn = null
                     hops += 1
                     if (hops > MAX_REDIRECTS) throw UpdateFetchException("Too many redirects while downloading APK.")
+                    // Only the first address is checked against isTrustedDownload. Redirect targets (GitHub's CDN) are
+                    // trusted because GitHub issues them; they only have to be https.
                     currentUrl = URL(currentUrl, location)
                     continue
                 }

@@ -13,14 +13,28 @@ the Dashboard).
    (or pass `-Potg.updateRepo=owner/name`).
 3. It compares the published build number with its own (the `b<run>` part of the version shown on the About screen). A
    higher number is offered. The APK that matches the installed variant (debug or release) is chosen.
-4. **Download** opens the APK address in the browser. The app does not install anything itself.
+4. **Download update** downloads the APK inside the app into its private cache folder (`updates/`), with a progress bar and
+   a Cancel button. **Install update** then hands the file to Android's package installer, which shows its own
+   confirmation screen. The first time, Android asks you to allow "Install unknown apps" for this app (the app declares
+   `REQUEST_INSTALL_PACKAGES` for this). **Release page** still opens the release in the browser.
+5. When the release notes carry a `sha256-...` line for your variant, the downloaded file is hashed and compared; a
+   mismatch discards the file. A file already in the cache is hashed again before it is offered. When the release has no
+   hash, the card says **not verified** and offers the install only on Android's signature check.
+6. After the update installs, the app deletes the cached APK (`UpdateCleanupReceiver`, on `MY_PACKAGE_REPLACED`).
 
 ## What it does not do, and limits
-- It never sends a device identifier, firmware, log, account or token. It follows no redirects, reads at most 1 MB, and only
-  offers `https://github.com/<repo>/releases/download/...` addresses.
+- It never sends a device identifier, firmware, log, account or token.
+- The release information request follows no redirects and reads at most 1 MB.
+- The APK download only starts from an `https://github.com/<repo>/releases/download/...` address. It follows at most 5
+  redirects (GitHub serves the file from its CDN), each of which must be `https`; the redirect targets are not checked
+  beyond that. It stops at 100 MB and deletes the partial file on failure or cancel.
+- **The SHA-256 is published in the same release as the APK.** It catches a corrupted or truncated download. It does not
+  protect against someone who can edit your release; Android's same-key check on install does.
 - **The repository must be public.** The app sends no login, so GitHub answers 404 for a private repository.
 - Android installs an update only if it is signed with the same key as the installed app (your persistent key from
   `docs/CI_SIGNING.md`). An APK built with GitHub's temporary key cannot update one signed with yours.
 - The first version that contains the updater has to be installed by hand once.
+- The download and install flow has no automated tests of its own (only the URL checks and the hash comparison do); it
+  has not been verified on hardware.
 - Only the default branch publishes, and each publish replaces the previous release, so old builds are not kept there.
 - It cannot tell whether a build is good. A build that passed CI can still be wrong; read the notes first.

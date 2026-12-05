@@ -1,5 +1,11 @@
 # Third-party notices
 
+## This project's own licence
+This project's source code is licensed under **GPL-3.0** (see `LICENSE`). Everything below is third-party material that is
+**not** covered by that licence and keeps its own terms. In particular the two bundled OPLUS partition images are
+proprietary: excluding them from the GPL grant does not change their legal status, and this project still redistributes
+them. The Apache 2.0 dependencies listed here are compatible with distributing the combined app under GPL-3.0.
+
 ## Code and binaries from the original Windows utility
 **None.** The Windows "Fastboot Firmware Flasher" executable was used only as a description of *what the tool does*. Its
 source code was not recovered, nothing was decompiled, and no code, binaries, strings or assets from it were copied.

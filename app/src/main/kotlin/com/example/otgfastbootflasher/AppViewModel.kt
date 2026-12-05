@@ -95,6 +95,7 @@ import com.example.otgfastbootflasher.data.UpdateCleanupReceiver
 import com.example.otgfastbootflasher.data.UpdateDownloadCancelledException
 import com.example.otgfastbootflasher.data.UpdateRepository
 import com.example.otgfastbootflasher.core.update.CurrentBuild
+import com.example.otgfastbootflasher.core.update.Sha256Check
 import com.example.otgfastbootflasher.core.update.UpdateChecker
 import com.example.otgfastbootflasher.core.update.UpdateStatus
 import com.example.otgfastbootflasher.firmware.AssetImageSource
@@ -120,7 +121,8 @@ enum class LinkKind { NONE, FASTBOOT, ADB }
 sealed class UpdateDownloadState {
     data object Idle : UpdateDownloadState()
     data class Downloading(val downloadedBytes: Long, val totalBytes: Long) : UpdateDownloadState()
-    data class ReadyToInstall(val file: File, val fileName: String, val build: Int) : UpdateDownloadState()
+    /** [verified] is true only when the file's SHA-256 was checked against a hash published in the release notes. */
+    data class ReadyToInstall(val file: File, val fileName: String, val build: Int, val verified: Boolean) : UpdateDownloadState()
     data class Failed(val message: String) : UpdateDownloadState()
 }
 enum class PlanKind { FLASH, RESTORE, PORT_ROM, ERASE, WIPE, UNLOCK, SLOT, REBOOT }
@@ -314,7 +316,17 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                     val safeName = status.asset.name.substringAfterLast('/').ifBlank { "update.apk" }
                     val candidate = File(UpdateCleanupReceiver.updatesDir(ctx), safeName)
                     if (candidate.isFile && candidate.length() > 0L) {
-                        UpdateDownloadState.ReadyToInstall(candidate, safeName, status.build)
+                        // A file left in the cache is hashed again; it is never trusted just because it has the right name.
+                        val check = try {
+                            Sha256Check.check(candidate, status.sha256)
+                        } catch (_: java.io.IOException) {
+                            Sha256Check.Result.MISMATCH // unreadable: discard it rather than offer it
+                        }
+                        when (check) {
+                            Sha256Check.Result.VERIFIED -> UpdateDownloadState.ReadyToInstall(candidate, safeName, status.build, verified = true)
+                            Sha256Check.Result.NO_HASH_PUBLISHED -> UpdateDownloadState.ReadyToInstall(candidate, safeName, status.build, verified = false)
+                            Sha256Check.Result.MISMATCH -> { candidate.delete(); null }
+                        }
                     } else null
                 } else null
                 postUi {
@@ -333,7 +345,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Downloads the release APK inside the app, verifies its SHA-256, and prepares it for installation. */
+    /** Downloads the release APK inside the app, checks its SHA-256 when the release publishes one, and prepares it for installation. */
     fun downloadUpdate(available: UpdateStatus.Available) {
         val repo = BuildConfig.UPDATE_REPO
         if (!UpdateChecker.isValidRepo(repo)) return
@@ -363,7 +375,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                     },
                 )
                 postUi {
-                    updateDownloadState = UpdateDownloadState.ReadyToInstall(downloaded, safeName, available.build)
+                    // downloadApk throws on a mismatch, so a non-blank published hash means it was checked.
+                    updateDownloadState = UpdateDownloadState.ReadyToInstall(downloaded, safeName, available.build, verified = !available.sha256.isNullOrBlank())
                 }
             } catch (_: UpdateDownloadCancelledException) {
                 postUi { updateDownloadState = UpdateDownloadState.Idle }

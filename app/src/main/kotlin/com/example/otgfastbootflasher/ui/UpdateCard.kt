@@ -160,7 +160,7 @@ fun UpdateCard(vm: AppViewModel) {
                                     OutlinedButton(onClick = { vm.cancelUpdateDownload() }) { Text("Cancel") }
                                 }
                                 is UpdateDownloadState.ReadyToInstall -> {
-                                    StatusPill("READY TO INSTALL", Tone.OK)
+                                    StatusPill(if (dlState.verified) "READY TO INSTALL" else "READY, NOT VERIFIED", if (dlState.verified) Tone.OK else Tone.WARN)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(
                                             onClick = {
@@ -181,10 +181,15 @@ fun UpdateCard(vm: AppViewModel) {
                                             Text("Re-download")
                                         }
                                     }
-                                    Text(
-                                        "Verified and ready. The downloaded APK is deleted automatically once installation completes.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
+                                    if (dlState.verified) {
+                                        Text(
+                                            "The file matches the SHA-256 published in the release notes. The downloaded APK is deleted automatically once installation completes.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    } else {
+                                        Notice("Not verified: this release published no SHA-256, so the file could not be checked. Android will still refuse an update that is not signed with the same key as the installed app.", Tone.WARN)
+                                        Text("The downloaded APK is deleted automatically once installation completes.", style = MaterialTheme.typography.bodySmall)
+                                    }
                                 }
                                 is UpdateDownloadState.Failed -> {
                                     Notice(dlState.message, Tone.BAD)
@@ -203,7 +208,7 @@ fun UpdateCard(vm: AppViewModel) {
 
                     installHint?.let { Notice(it, Tone.WARN) { installHint = null } }
                     Text(
-                        "Updates are downloaded directly from GitHub Releases, verified against SHA-256, and installed via Android's package installer (signed with the same key).",
+                        "Updates are downloaded directly from GitHub Releases, checked against the SHA-256 in the release notes when there is one, and installed via Android's package installer, which only accepts an update signed with the same key.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
