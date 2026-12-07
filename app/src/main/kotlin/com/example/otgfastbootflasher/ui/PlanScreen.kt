@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.example.otgfastbootflasher.ui
 
 import androidx.compose.animation.AnimatedContent
@@ -13,6 +15,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -151,7 +154,7 @@ fun PlanScreen(vm: AppViewModel, onOpenConsole: () -> Unit) {
         }
 
         val canRun = vm.linkKind == LinkKind.FASTBOOT && !vm.running && plan.isExecutable && confirmationsReady(vm, plan)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             OutlinedButton(onClick = { vm.runPreflight(plan) }, enabled = vm.linkKind == LinkKind.FASTBOOT && !vm.running && destructive) { Text("Check plan (dry run)") }
             if (destructive) DestructiveButton("Review and run...", canRun) { showRunDialog = true }
             else Button(onClick = { showRunDialog = true }, enabled = canRun) { Text("Run") }
@@ -512,7 +515,7 @@ private fun PortRomEditor(vm: AppViewModel) {
         }
         if (bundle.hasRootVariantChoice) {
             Text("Installation variant (init_boot):", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FilterChip(
                     selected = !vm.portUseRootInitBoot,
                     onClick = { vm.portUseRootInitBoot = false; vm.clearConfirmations() },

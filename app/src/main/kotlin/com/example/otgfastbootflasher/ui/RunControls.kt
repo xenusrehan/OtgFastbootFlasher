@@ -1,6 +1,9 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.example.otgfastbootflasher.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
@@ -46,7 +49,7 @@ fun PausedRunCard(vm: AppViewModel, onResumed: () -> Unit = {}) {
             "Resuming checks that it is the same phone in the same mode, re-checks its identity, and asks the safety policy about every remaining step again. The step that stopped is sent again from its beginning; steps that already finished are not repeated.",
             style = MaterialTheme.typography.bodySmall,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Button(onClick = { confirm = true }, enabled = vm.linkKind == LinkKind.FASTBOOT && !vm.running && !needReplug) { Text("Resume from step ${next + 1}") }
             OutlinedButton(onClick = { vm.discardPausedRun() }, enabled = !vm.running) { Text("Discard") }
         }

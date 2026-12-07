@@ -1,6 +1,9 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.example.otgfastbootflasher.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,7 +42,7 @@ fun ConnectScreen(vm: AppViewModel) {
             Text("For ADB (read-only information and reboot), enable USB debugging on the phone; it will ask you to approve this tablet.")
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             OutlinedButton(onClick = { vm.refreshUsb() }) { Text("Refresh") }
             if (vm.linkKind != LinkKind.NONE) OutlinedButton(onClick = { vm.disconnect() }, enabled = !vm.running) { Text("Disconnect") }
         }

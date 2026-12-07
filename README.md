@@ -7,7 +7,7 @@ terminal**, an **ADB debloater** and **in-app updates**. It is a clean-room proj
 behaviour* of a Windows "Fastboot Firmware Flasher" utility; no code from that program is used (its source was never
 recovered).
 
-Current version: **1.5.1** (see `version.properties`). Licence: GPL-3.0 (see the end of this file).
+Current version: see `version.properties` (also shown in Settings and diagnostics, About). Licence: GPL-3.0 (see the end of this file).
 
 > **Safety first.** The guided workflows (Stock Restore, Port ROM, Delete data, Sideload) send every flash,
 > logical-partition, erase, unlock and sideload step through safety policies in the engine that the UI cannot bypass.

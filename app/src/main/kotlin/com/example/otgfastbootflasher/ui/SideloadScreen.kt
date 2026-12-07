@@ -1,9 +1,12 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.example.otgfastbootflasher.ui
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -84,7 +87,7 @@ fun SideloadScreen(vm: AppViewModel, onOpenConsole: () -> Unit) {
 
             when (vm.linkKind) {
                 LinkKind.FASTBOOT -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         OutlinedButton(
                             onClick = { vm.fastbootRebootTo(RebootTarget.RECOVERY) },
                             enabled = !vm.running,
@@ -310,7 +313,7 @@ fun SideloadScreen(vm: AppViewModel, onOpenConsole: () -> Unit) {
                     vm.recoveryVerdict is RecoveryIdentityVerdict.Verified &&
                     vm.sideloadTargetConfirmActive()
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     OutlinedButton(
                         onClick = { vm.runSideloadPreflight() },
                         enabled = vm.linkKind == LinkKind.ADB && !vm.running,

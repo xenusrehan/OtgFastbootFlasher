@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.example.otgfastbootflasher.ui
 
 import android.net.Uri
@@ -5,6 +7,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.MaterialTheme
@@ -80,7 +83,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 Text("Show full serial numbers on screen")
             }
             Text("The app uses the network only to check for, and download, updates from GitHub (see App updates). Device identifiers, firmware and logs never leave this tablet unless you save a file yourself.", style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedButton(onClick = { exportLauncher.launch("otg-flasher-log.txt") }) { Text("Save redacted log as file") }
                 OutlinedButton(onClick = { vm.clearConsole() }) { Text("Clear log") }
                 OutlinedButton(onClick = { vm.clearHistory() }) { Text("Clear history") }

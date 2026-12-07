@@ -14,7 +14,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -32,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.PermanentDrawerSheet
 import androidx.compose.material3.PermanentNavigationDrawer
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -69,29 +69,33 @@ fun AppRoot(vm: AppViewModel) {
         onDispose { view.keepScreenOn = false }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding()) {
-        val wide = maxWidth >= 720.dp
-        if (wide) {
-            PermanentNavigationDrawer(
-                drawerContent = {
-                    PermanentDrawerSheet(Modifier.width(240.dp)) {
-                        Column(Modifier.statusBarsPadding().verticalScroll(rememberScrollState()).padding(8.dp)) {
-                            Text("OTG Fastboot Flasher", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(12.dp))
-                            Screen.entries.forEach { s ->
-                                NavigationDrawerItem(label = { Text(s.label) }, selected = s == screen, onClick = { screen = s })
+    // The Surface also sets the default text colour (onBackground). Without it, text outside a card falls back to
+    // Compose's default of black, which is unreadable on the dark background.
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
+        BoxWithConstraints(Modifier.fillMaxSize().navigationBarsPadding()) {
+            val wide = maxWidth >= 720.dp
+            if (wide) {
+                PermanentNavigationDrawer(
+                    drawerContent = {
+                        PermanentDrawerSheet(Modifier.width(240.dp)) {
+                            Column(Modifier.statusBarsPadding().verticalScroll(rememberScrollState()).padding(8.dp)) {
+                                Text("OTG Fastboot Flasher", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(12.dp))
+                                Screen.entries.forEach { s ->
+                                    NavigationDrawerItem(label = { Text(s.label) }, selected = s == screen, onClick = { screen = s })
+                                }
                             }
                         }
-                    }
-                },
-            ) {
-                Content(vm, screen) { screen = it }
-            }
-        } else {
-            Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Screen.entries.forEach { s -> FilterChip(selected = s == screen, onClick = { screen = s }, label = { Text(s.label) }) }
+                    },
+                ) {
+                    Content(vm, screen) { screen = it }
                 }
-                Content(vm, screen) { screen = it }
+            } else {
+                Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Screen.entries.forEach { s -> FilterChip(selected = s == screen, onClick = { screen = s }, label = { Text(s.label) }) }
+                    }
+                    Content(vm, screen) { screen = it }
+                }
             }
         }
     }

@@ -1,9 +1,12 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.example.otgfastbootflasher.ui
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,7 +34,7 @@ fun FirmwareScreen(vm: AppViewModel) {
         ScreenTitle("Firmware selection")
         Notice("Selecting firmware only inspects it. Nothing is flashed, scripts inside packages are never run, and no package is trusted just because it is a ZIP.", Tone.NEUTRAL)
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             OutlinedButton(onClick = { pickImage.launch(arrayOf("*/*")) }, enabled = !vm.running && vm.firmwareBusy == null) { Text("Select image (.img)") }
             OutlinedButton(onClick = { pickZip.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }, enabled = !vm.running && vm.firmwareBusy == null) { Text("Select ZIP") }
             OutlinedButton(onClick = { pickFolder.launch(null) }, enabled = !vm.running && vm.firmwareBusy == null) { Text("Select folder") }

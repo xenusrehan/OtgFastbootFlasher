@@ -1,6 +1,9 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.example.otgfastbootflasher.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -141,7 +144,7 @@ private fun AdbSection(vm: AppViewModel) {
         )
     }
     SectionCard("Reboot (non-destructive)") {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             OutlinedButton(onClick = { vm.adbReboot(RebootTarget.NORMAL) }) { Text("Reboot") }
             OutlinedButton(onClick = { vm.adbReboot(RebootTarget.BOOTLOADER) }) { Text("Reboot to bootloader") }
             OutlinedButton(onClick = { vm.adbReboot(RebootTarget.FASTBOOTD) }) { Text("Reboot to FastbootD") }
