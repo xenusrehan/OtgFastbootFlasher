@@ -1,5 +1,10 @@
 package com.example.otgfastbootflasher.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -59,7 +64,7 @@ fun DebloaterScreen(vm: AppViewModel) {
         SectionCard("Connection & Controls") {
             if (!adbReady) {
                 Notice(
-                    "Connect a booted Android phone with USB Debugging enabled (ADB device mode). Debloating uses reversible user-0 commands and never modifies /system or breaks OTAs.",
+                    "Connect a booted Android phone with USB Debugging enabled (ADB device mode). Debloating uses user-0 commands that do not modify /system, and Restore undoes them. Packages marked DANGEROUS can still bootloop the phone.",
                     Tone.WARN,
                 )
             } else {
@@ -74,7 +79,11 @@ fun DebloaterScreen(vm: AppViewModel) {
                     Text("${vm.debloatApps.size} packages loaded", style = MaterialTheme.typography.bodySmall)
                 }
             }
-            if (vm.debloatLoading || vm.debloatBusyPkg != null) {
+            AnimatedVisibility(
+                visible = vm.debloatLoading || vm.debloatBusyPkg != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

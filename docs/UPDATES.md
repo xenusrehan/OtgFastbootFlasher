@@ -27,7 +27,7 @@ the Dashboard).
 - The release information request follows no redirects and reads at most 1 MB.
 - The APK download only starts from an `https://github.com/<repo>/releases/download/...` address. It follows at most 5
   redirects (GitHub serves the file from its CDN), each of which must be `https`; the redirect targets are not checked
-  beyond that. It stops at 100 MB and deletes the partial file on failure or cancel.
+  beyond that. It stops at 100 MiB (104,857,600 bytes) and deletes the partial file on failure or cancel.
 - **The SHA-256 is published in the same release as the APK.** It catches a corrupted or truncated download. It does not
   protect against someone who can edit your release; Android's same-key check on install does.
 - **The repository must be public.** The app sends no login, so GitHub answers 404 for a private repository.

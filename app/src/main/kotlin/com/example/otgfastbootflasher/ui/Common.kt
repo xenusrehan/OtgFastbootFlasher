@@ -9,6 +9,7 @@ import com.airbnb.lottie.compose.rememberLottieComposition
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -39,23 +40,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 
@@ -64,8 +69,20 @@ fun ScreenTitle(text: String) {
     Text(text, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
 }
 
+/** [highlight] tints the card with the theme's primary container (it follows the wallpaper colours). */
 @Composable
-fun SectionCard(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun SectionCard(title: String, modifier: Modifier = Modifier, highlight: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val container: Color by animateColorAsState(
+        targetValue = if (highlight) scheme.primaryContainer else scheme.surfaceVariant,
+        animationSpec = tween(durationMillis = 320),
+        label = "cardContainer",
+    )
+    val onContainer: Color by animateColorAsState(
+        targetValue = if (highlight) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = 320),
+        label = "cardContent",
+    )
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -75,7 +92,7 @@ fun SectionCard(title: String, modifier: Modifier = Modifier, content: @Composab
                     stiffness = Spring.StiffnessMediumLow,
                 ),
             ),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = CardDefaults.cardColors(containerColor = container, contentColor = onContainer),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
@@ -87,7 +104,7 @@ fun SectionCard(title: String, modifier: Modifier = Modifier, content: @Composab
 @Composable
 fun KeyValue(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp))
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = LocalContentColor.current, modifier = Modifier.padding(end = 4.dp))
         Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
     }
 }
@@ -236,6 +253,25 @@ fun AppLottie(
         progress = { progress },
         modifier = modifier,
     )
+}
+
+/**
+ * Fades a block in and lifts it a few dp, [index] x 45 ms after it first appears. The block is laid out from the start,
+ * so nothing below it jumps while it animates. Used for the card stack on the Dashboard.
+ */
+@Composable
+fun StaggeredEntrance(index: Int, content: @Composable () -> Unit) {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(index * 45L)
+        progress.animateTo(1f, tween(durationMillis = 260, easing = FastOutSlowInEasing))
+    }
+    Box(
+        Modifier.graphicsLayer {
+            alpha = progress.value
+            translationY = (1f - progress.value) * 20.dp.toPx()
+        },
+    ) { content() }
 }
 
 @Composable

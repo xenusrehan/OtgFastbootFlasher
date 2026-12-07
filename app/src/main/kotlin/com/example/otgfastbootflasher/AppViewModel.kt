@@ -285,6 +285,14 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private val updateRepository = UpdateRepository()
     private val updateDownloadCancel = AtomicBoolean(false)
     var autoCheckUpdates by mutableStateOf(prefs.getBoolean("autoCheckUpdates", true)); private set
+
+    /** Material You: take the app colours from the wallpaper on Android 12 and newer. Does nothing on older Android. */
+    var useDynamicColor by mutableStateOf(prefs.getBoolean("useDynamicColor", true)); private set
+
+    fun updateUseDynamicColor(value: Boolean) {
+        useDynamicColor = value
+        prefs.edit().putBoolean("useDynamicColor", value).apply()
+    }
     var updateStatus by mutableStateOf<UpdateStatus?>(null); private set
     var updateChecking by mutableStateOf(false); private set
     var updateMessage by mutableStateOf<String?>(null); private set

@@ -7,7 +7,7 @@ terminal**, an **ADB debloater** and **in-app updates**. It is a clean-room proj
 behaviour* of a Windows "Fastboot Firmware Flasher" utility; no code from that program is used (its source was never
 recovered).
 
-Current version: **1.4.0** (see `version.properties`). Licence: GPL-3.0 (see the end of this file).
+Current version: **1.5.1** (see `version.properties`). Licence: GPL-3.0 (see the end of this file).
 
 > **Safety first.** The guided workflows (Stock Restore, Port ROM, Delete data, Sideload) send every flash,
 > logical-partition, erase, unlock and sideload step through safety policies in the engine that the UI cannot bypass.
@@ -27,7 +27,11 @@ Current version: **1.4.0** (see `version.properties`). Licence: GPL-3.0 (see the
 | **Command terminal** | Opt-in Fastboot and ADB command line (see below). |
 | **ADB debloater** | Lists installed packages with a risk rating and lets you remove, disable or restore them for user 0. |
 | **Operation history** | Past runs and their outcome. |
-| **Settings and diagnostics** | App updates, redacted log export, version and licence information. |
+| **Settings and diagnostics** | Appearance (wallpaper colours on Android 12+), App updates, redacted log export, version and licence information. |
+
+**Look and feel (1.5.x).** Built with Material 3 and Material You dynamic wallpaper colours on Android 12+
+(toggleable in **Settings and diagnostics → Appearance**; green, amber and red status colours stay fixed for clarity),
+plus smooth Compose transitions and six custom Lottie vector animations.
 
 ## Verification status (read this first)
 
@@ -35,8 +39,8 @@ Current version: **1.4.0** (see `version.properties`). Licence: GPL-3.0 (see the
 |---|---|
 | `core/` (Fastboot & FastbootD protocol, command parsers, ADB & `sideload-host`, transition coordinator, safety policies, firmware & `payload.bin` staging, `RestorePlanner`, `PortRomPlanner`, engines) | **Built and tested by GitHub Actions on every push (unit and safety tests under `allWarningsAsErrors = true`; 401 core tests at version 1.4.0, run the test task for the current count).** |
 | `app/` (USB OTG host, SAF import, Compose UI, view model, updater) | **Compiled and signed by GitHub Actions.** The UI code is not covered by unit tests. |
-| Real-device behaviour on the OnePlus Nord 4 **`CPH2661`** (`pineapple` / `OP5E93L1` / `ossi`), reported by the project owner | Custom ROM ADB sideload; 256 MiB USB cable test (32.2 MB/s); full two-phase stock OxygenOS restore across all 15 logical partitions (up to 3.07 GB); FastbootD `userdata`/`metadata` wipe; boot into stock OxygenOS; full official OTA install; **bootloader relock with clean locked-state boot**. After a restore, the stock Camera crashed and Play certification failed because zero-filled 4096-byte `my_company`/`my_preload` placeholders could not mount; flashing genuine factory images of both partitions in FastbootD (terminal `fastboot flash`) fixed both. |
-| **Not verified on hardware** | Port ROM mode; the built-in `my_company`/`my_preload` switch (in particular the `my_preload` stub with a **locked** bootloader); flashing images larger than 4 GiB; the ADB debloater; in-app update download and install; the terminal flash gate (profile allowlist and override); **`CPH2663`** (Global/EU) and every other phone. |
+| Real-device behaviour on the OnePlus Nord 4 **`CPH2661`** (`pineapple` / `OP5E93L1` / `ossi`), reported by the project owner | Custom ROM ADB sideload; 256 MiB USB cable test (32.2 MB/s); full two-phase stock OxygenOS restore across all 15 logical partitions (up to 3.07 GB); FastbootD `userdata`/`metadata` wipe; boot into stock OxygenOS; full official OTA install; **bootloader relock with clean locked-state boot**; ADB debloater; in-app update download and install. After a restore, the stock Camera crashed and Play certification failed because zero-filled 4096-byte `my_company`/`my_preload` placeholders could not mount; flashing genuine factory images of both partitions in FastbootD (terminal `fastboot flash`) fixed both. |
+| **Not verified on hardware** | Port ROM mode; the built-in `my_company`/`my_preload` switch (in particular the `my_preload` stub with a **locked** bootloader); flashing images larger than 4 GiB; the terminal flash gate (profile allowlist and override); **`CPH2663`** (Global/EU) and every other phone. |
 
 Nothing in this repository claims a build, test run or real-device verification that did not happen. Only one phone
 model has ever been tested, by one person, so treat every feature as experimental.
@@ -95,6 +99,7 @@ core/   plain Kotlin/JVM, no Android dependency, unit-tested against fake Fastbo
   logging/     redaction + in-memory log
 app/    Android: USB host, SAF import, Compose UI (Stock Restore, Port ROM, terminal, debloater, Recovery / Sideload), view model, in-app updater (data/)
         assets/oplus/  two proprietary vendor partition images (see THIRD_PARTY_NOTICES.md)
+        res/raw/       six custom Lottie vector animations
 profiles/ device compatibility profiles bundled as assets
 ```
 See `docs/SAFETY_ARCHITECTURE.md` for how the safety rules are enforced in code, `docs/DEVICE_PROFILES.md` for the profile
@@ -153,7 +158,8 @@ The **Command terminal** tab sits behind an explicit enable switch and runs comm
   stub is installed; each requires an extra confirmation.
 
 ### ADB debloater
-Lists installed packages with a risk rating (Recommended, Advanced, Expert, Unlisted) and can, for user 0
+Lists installed packages with a risk rating (Recommended, Advanced, Expert, Unlisted, and DANGEROUS core system packages, which are hidden unless you switch
+them on) and can, for user 0
 only, uninstall (`pm uninstall -k --user 0`), disable (`pm disable-user`) or restore a package. The ratings come from a built-in
 catalogue; they are guidance, not a guarantee. Removing system packages can break your phone.
 

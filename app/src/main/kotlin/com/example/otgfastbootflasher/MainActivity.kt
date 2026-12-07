@@ -14,7 +14,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            OtgTheme {
+            OtgTheme(dynamicColor = vm.useDynamicColor) {
                 AppRoot(vm)
             }
         }

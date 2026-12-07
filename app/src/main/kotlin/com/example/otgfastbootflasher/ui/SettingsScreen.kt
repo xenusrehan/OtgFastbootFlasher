@@ -1,6 +1,7 @@
 package com.example.otgfastbootflasher.ui
 
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +41,26 @@ fun SettingsScreen(vm: AppViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ScreenTitle("Settings and diagnostics")
 
+        SectionCard("Appearance") {
+            val dynamicSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Switch(
+                    checked = vm.useDynamicColor && dynamicSupported,
+                    onCheckedChange = { vm.updateUseDynamicColor(it) },
+                    enabled = dynamicSupported,
+                )
+                Text("Use wallpaper colours (Material You)")
+            }
+            Text(
+                if (dynamicSupported) {
+                    "The app colours follow your wallpaper, and light or dark follows Android. Status colours (green, amber, red) stay fixed so a warning never looks like a success."
+                } else {
+                    "Wallpaper colours need Android 12 or newer. This device uses the built-in blue palette."
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+
         SectionCard("Safety") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Switch(checked = vm.requireChecksum, onCheckedChange = { vm.updateRequireChecksum(it) })
@@ -58,7 +79,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 Switch(checked = vm.revealSerial, onCheckedChange = { vm.revealSerial = it })
                 Text("Show full serial numbers on screen")
             }
-            Text("The app uses the network only to ask GitHub whether a newer version exists (see App updates). Device identifiers, firmware and logs never leave this tablet unless you save a file yourself.", style = MaterialTheme.typography.bodySmall)
+            Text("The app uses the network only to check for, and download, updates from GitHub (see App updates). Device identifiers, firmware and logs never leave this tablet unless you save a file yourself.", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { exportLauncher.launch("otg-flasher-log.txt") }) { Text("Save redacted log as file") }
                 OutlinedButton(onClick = { vm.clearConsole() }) { Text("Clear log") }
