@@ -34,6 +34,9 @@ the Dashboard).
 - Android installs an update only if it is signed with the same key as the installed app (your persistent key from
   `docs/CI_SIGNING.md`). An APK built with GitHub's temporary key cannot update one signed with yours.
 - The first version that contains the updater has to be installed by hand once.
+- An update must keep the same application id as the installed app. Builds up to 1.5.x used `com.example.otgfastbootflasher`;
+  1.6.0 and later use `com.xenus.off`, so an old install cannot be updated in place: it offers the new build, and Android
+  installs it as a second app.
 - The download and install flow has no automated tests of its own (only the URL checks and the hash comparison do); it
   has not been verified on hardware.
 - Only the default branch publishes, and each publish replaces the previous release, so old builds are not kept there.

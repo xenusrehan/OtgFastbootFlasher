@@ -39,7 +39,7 @@ plus smooth Compose transitions and six custom Lottie vector animations.
 |---|---|
 | `core/` (Fastboot & FastbootD protocol, command parsers, ADB & `sideload-host`, transition coordinator, safety policies, firmware & `payload.bin` staging, `RestorePlanner`, `PortRomPlanner`, engines) | **Built and tested by GitHub Actions on every push (unit and safety tests under `allWarningsAsErrors = true`; 401 core tests at version 1.4.0, run the test task for the current count).** |
 | `app/` (USB OTG host, SAF import, Compose UI, view model, updater) | **Compiled and signed by GitHub Actions.** The UI code is not covered by unit tests. |
-| Real-device behaviour on the OnePlus Nord 4 **`CPH2661`** (`pineapple` / `OP5E93L1` / `ossi`), reported by the project owner | Custom ROM ADB sideload; 256 MiB USB cable test (32.2 MB/s); full two-phase stock OxygenOS restore across all 15 logical partitions (up to 3.07 GB); FastbootD `userdata`/`metadata` wipe; boot into stock OxygenOS; full official OTA install; **bootloader relock with clean locked-state boot**; ADB debloater; in-app update download and install. After a restore, the stock Camera crashed and Play certification failed because zero-filled 4096-byte `my_company`/`my_preload` placeholders could not mount; flashing genuine factory images of both partitions in FastbootD (terminal `fastboot flash`) fixed both. |
+| Real-device behaviour on the OnePlus Nord 4 **`CPH2661`** (`pineapple` / `OP5E93L1` / `ossi`), reported by the project owner | Custom ROM ADB sideload; 256 MiB USB cable test (32.2 MB/s); full two-phase stock OxygenOS restore across all 15 logical partitions (up to 3.07 GB); FastbootD `userdata`/`metadata` wipe; boot into stock OxygenOS; full official OTA install; **bootloader relock with clean locked-state boot**; ADB debloater (uninstall, disable and restore); in-app update download and install. After a restore, the stock Camera crashed and Play certification failed because zero-filled 4096-byte `my_company`/`my_preload` placeholders could not mount; flashing genuine factory images of both partitions in FastbootD (terminal `fastboot flash`) fixed both. |
 | **Not verified on hardware** | Port ROM mode; the built-in `my_company`/`my_preload` switch (in particular the `my_preload` stub with a **locked** bootloader); flashing images larger than 4 GiB; the terminal flash gate (profile allowlist and override); **`CPH2663`** (Global/EU) and every other phone. |
 
 Nothing in this repository claims a build, test run or real-device verification that did not happen. Only one phone
@@ -70,8 +70,14 @@ scripts/run-core-tests.sh [/path/to/gradle-home]
 Compiles `core/` with the Kotlin compiler and JUnit that ship inside a Gradle distribution and runs all tests.
 
 ### Package name
-The installed id is configurable before first release: `./gradlew assembleDebug -Potg.applicationId=com.yourcompany.otgflasher`.
-(The Kotlin package stays `com.example.otgfastbootflasher`.) The debug build adds the suffix `.debug`.
+The installed id is `com.xenus.off` (the default in `app/build.gradle.kts`; override it with
+`./gradlew assembleDebug -Potg.applicationId=com.yourcompany.otgflasher`). The Kotlin package stays
+`com.example.otgfastbootflasher`. The debug build adds the suffix `.debug`.
+
+**Upgrading from 1.5.x or older:** those builds used the id `com.example.otgfastbootflasher`. Android treats a different id
+as a different app, so 1.6.0 installs next to the old one instead of updating it, and its settings, history and ADB key
+start empty (the phone asks you to allow USB debugging again). Uninstall the old app after installing the new one.
+Changing the id again later has the same effect.
 
 ### Signed release
 Provide a keystore through `-Potg.keystore`, `-Potg.keystorePassword`, `-Potg.keyAlias`, `-Potg.keyPassword`

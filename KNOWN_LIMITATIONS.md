@@ -8,7 +8,8 @@ Verified end-to-end on physical hardware by the project owner (OnePlus Nord 4 `C
 - **Full two-phase Stock OxygenOS Restore** (Phase 1 physical boot/AVB/recovery + Phase 2 FastbootD `SuperSpace` / `-cow` cleanup and all 15 logical partitions via 16 KiB-buffered 64 MiB sparse chunking, including `system_a` 792 MB, `my_product_a` 2.81 GB, and `my_stock_a` 3.07 GB).
 - **Delete data** (`erase:userdata` + `erase:metadata` in FastbootD) and clean boot into stock OxygenOS.
 - **Direct Fastboot bootloader commands & bootloader relocking** (`fastboot flashing lock` after installing a full official OxygenOS OTA, booting cleanly into locked-state stock OxygenOS 16).
-- **ADB debloater & in-app updater**: verified by the project owner.
+- **ADB debloater** (project owner, own phone): works as described; uninstall, disable and restore were each tested.
+- **In-app updater**: verified by the project owner.
 
 ## Remaining scope & technical boundaries
 - **Other devices**: Only the OnePlus Nord 4 (`CPH2661`) has been verified on physical hardware; other phone models require their own verified device profile.

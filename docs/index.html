@@ -8,8 +8,6 @@
   <meta name="keywords" content="OTG Fastboot Flasher, Android Fastboot OTG, FastbootD Android app, PC-free ROM flasher, OnePlus Nord 4 CPH2661, ADB sideload OTG, ADB debloater, open source" />
   <link rel="canonical" href="https://xenusrehan.github.io/OtgFastbootFlasher/" />
 
-  <!-- Paste your Google Search Console HTML verification meta tag right below this line -->
-
   <!-- Open Graph / Social Preview -->
   <meta property="og:type" content="website" />
   <meta property="og:title" content="OTG Fastboot Flasher — PC-Free Android USB OTG Flasher" />
@@ -48,8 +46,8 @@
       --border: #2a3954;
       --text: #e5eaf3;
       --muted: #9fb0c7;
-      --primary: #3b82f6;
-      --primary-hover: #2563eb;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
       --cyan: #06b6d4;
       --emerald: #10b981;
       --amber: #f59e0b;
@@ -65,7 +63,7 @@
         --muted: #475569;
         --primary: #1f3a8a;
         --primary-hover: #172e6e;
-        --cyan: #0891b2;
+        --cyan: #0e7490;
         --emerald: #059669;
         --amber: #b45309;
       }
@@ -260,8 +258,8 @@
         <p>Browse installed packages with risk tiers and uninstall, disable, or restore bloatware for user 0 without modifying <code>/system</code>.</p>
       </article>
       <article class="card">
-        <h2>In-App Verified Updates</h2>
-        <p>Checks GitHub Releases directly, verifies SHA-256 checksums, installs via Android's package installer, and deletes the cached APK automatically after install.</p>
+        <h2>In-App Updates</h2>
+        <p>Checks GitHub Releases directly, compares the download with the SHA-256 published in the release notes, installs via Android's package installer, and deletes the cached APK automatically after install.</p>
       </article>
     </section>
 
@@ -269,7 +267,9 @@
       <strong>Safety &amp; Hardware Status</strong>
       <p>
         Verified end-to-end on physical OnePlus Nord 4 (<code>CPH2661</code>) hardware (ADB sideload, full two-phase
-        stock OxygenOS restore, FastbootD wipe, bootloader relocking, ADB debloater, and in-app updates). Flashing the
+        stock OxygenOS restore, FastbootD wipe, bootloader relocking, ADB debloater, and in-app updates). That is one
+        phone model, tested by one person. Port ROM mode, flashing images larger than 4 GiB, the built-in
+        <code>my_company</code>/<code>my_preload</code> images and every other phone are not hardware-verified. Flashing the
         wrong firmware can brick a device — always review
         <a href="https://github.com/xenusrehan/OtgFastbootFlasher/blob/main/KNOWN_LIMITATIONS.md" style="color: var(--cyan);">KNOWN_LIMITATIONS.md</a>
         before flashing.
