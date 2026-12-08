@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OTG Fastboot Flasher — PC-Free Android USB OTG Fastboot &amp; ADB Flasher</title>
+  <meta name="description" content="OTG Fastboot Flasher is an open-source (GPL-3.0) Android app for flashing Stock OxygenOS ROMs, Port ROMs, Recovery Sideload ZIPs, and running Fastboot/ADB commands over USB OTG without a PC." />
+  <meta name="keywords" content="OTG Fastboot Flasher, Android Fastboot OTG, FastbootD Android app, PC-free ROM flasher, OnePlus Nord 4 CPH2661, ADB sideload OTG, ADB debloater, open source" />
+  <link rel="canonical" href="https://xenusrehan.github.io/OtgFastbootFlasher/" />
+
+  <!-- Paste your Google Search Console HTML verification meta tag right below this line -->
+
+  <!-- Open Graph / Social Preview -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="OTG Fastboot Flasher — PC-Free Android USB OTG Flasher" />
+  <meta property="og:description" content="Flash Stock ROMs, Port ROMs, and Recovery Sideload ZIPs, or run Fastboot &amp; ADB commands from one Android device to another over USB OTG. Open-source under GPL-3.0." />
+  <meta property="og:url" content="https://xenusrehan.github.io/OtgFastbootFlasher/" />
+
+  <!-- Structured Data for Google Search -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "OTG Fastboot Flasher",
+    "operatingSystem": "Android 8.0+",
+    "applicationCategory": "UtilitiesApplication",
+    "license": "https://github.com/xenusrehan/OtgFastbootFlasher/blob/main/LICENSE",
+    "url": "https://xenusrehan.github.io/OtgFastbootFlasher/",
+    "downloadUrl": "https://github.com/xenusrehan/OtgFastbootFlasher/releases/latest",
+    "codeRepository": "https://github.com/xenusrehan/OtgFastbootFlasher",
+    "author": {
+      "@type": "Person",
+      "name": "Md Rehan Fazal"
+    },
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #0b1220;
+      --surface: #111a2b;
+      --card: #1b2638;
+      --border: #2a3954;
+      --text: #e5eaf3;
+      --muted: #9fb0c7;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --cyan: #06b6d4;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f8fafc;
+        --surface: #ffffff;
+        --card: #eef2f7;
+        --border: #d8e1ee;
+        --text: #0f172a;
+        --muted: #475569;
+        --primary: #1f3a8a;
+        --primary-hover: #172e6e;
+        --cyan: #0891b2;
+        --emerald: #059669;
+        --amber: #b45309;
+      }
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding: 24px 16px 64px;
+    }
+
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+    }
+
+    header {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 36px 28px;
+      margin-bottom: 24px;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .badge {
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--cyan);
+    }
+
+    h1 {
+      font-size: clamp(1.8rem, 4vw, 2.5rem);
+      line-height: 1.2;
+      margin-bottom: 12px;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      color: var(--muted);
+      font-size: 1.05rem;
+      max-width: 700px;
+      margin-bottom: 24px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px 20px;
+      border-radius: 12px;
+      font-weight: 600;
+      text-decoration: none;
+      font-size: 0.95rem;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+
+    .btn:hover { transform: translateY(-1px); }
+
+    .btn-primary {
+      background: var(--primary);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover { background: var(--primary-hover); }
+
+    .btn-secondary {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+    }
+
+    .card h2 {
+      font-size: 1.08rem;
+      margin-bottom: 8px;
+    }
+
+    .card p {
+      color: var(--muted);
+      font-size: 0.93rem;
+    }
+
+    .notice {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--amber);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 24px;
+    }
+
+    .notice strong { color: var(--amber); }
+
+    .notice p {
+      color: var(--muted);
+      font-size: 0.93rem;
+      margin-top: 6px;
+    }
+
+    footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.88rem;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
+
+    footer a {
+      color: var(--cyan);
+      text-decoration: none;
+    }
+
+    footer a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header>
+      <div class="badge-row">
+        <span class="badge">Android 8.0+ (USB OTG)</span>
+        <span class="badge">Open Source · GPL-3.0</span>
+        <span class="badge">No PC · No Root on Host</span>
+        <span class="badge">Material You</span>
+      </div>
+      <h1>OTG Fastboot Flasher</h1>
+      <p class="subtitle">
+        Flash Stock ROMs, Port ROMs, and Recovery Sideload ZIPs, or run direct Fastboot &amp; ADB commands from one
+        Android phone or tablet to another over a USB OTG cable — with built-in safety policies, identity verification,
+        and on-demand <code>payload.bin</code> streaming.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/xenusrehan/OtgFastbootFlasher/releases/latest">Download Latest APK</a>
+        <a class="btn btn-secondary" href="https://github.com/xenusrehan/OtgFastbootFlasher">View Source on GitHub</a>
+        <a class="btn btn-secondary" href="https://t.me/otgfastbootflasher">Join Telegram Group</a>
+      </div>
+    </header>
+
+    <section class="grid" aria-label="Key features">
+      <article class="card">
+        <h2>Two-Phase Stock ROM Restore</h2>
+        <p>Streams partitions on demand from OTA <code>payload.bin</code> ZIPs and flashes Bootloader + FastbootD logical partitions with buffered 64 MiB sparse chunking and pause/resume.</p>
+      </article>
+      <article class="card">
+        <h2>Port ROM Mode</h2>
+        <p>Inspects monolithic <code>super.img</code> packages and read-only <code>.bat</code>/<code>.sh</code> flash scripts statically without executing shell code, with Stock vs. Rooted <code>init_boot</code> choice.</p>
+      </article>
+      <article class="card">
+        <h2>Recovery / ADB Sideload</h2>
+        <p>Dedicated <code>sideload-host</code> workflow for custom ROM ZIPs with strict device identity verification and package gating.</p>
+      </article>
+      <article class="card">
+        <h2>ADB &amp; Fastboot Terminal</h2>
+        <p>Opt-in direct command line supporting Fastboot, FastbootD, ADB shell, and gated single-image <code>fastboot flash</code> with live transfer progress and cancel.</p>
+      </article>
+      <article class="card">
+        <h2>ADB Universal Debloater</h2>
+        <p>Browse installed packages with risk tiers and uninstall, disable, or restore bloatware for user 0 without modifying <code>/system</code>.</p>
+      </article>
+      <article class="card">
+        <h2>In-App Verified Updates</h2>
+        <p>Checks GitHub Releases directly, verifies SHA-256 checksums, installs via Android's package installer, and deletes the cached APK automatically after install.</p>
+      </article>
+    </section>
+
+    <section class="notice" aria-label="Hardware verification and safety">
+      <strong>Safety &amp; Hardware Status</strong>
+      <p>
+        Verified end-to-end on physical OnePlus Nord 4 (<code>CPH2661</code>) hardware (ADB sideload, full two-phase
+        stock OxygenOS restore, FastbootD wipe, bootloader relocking, ADB debloater, and in-app updates). Flashing the
+        wrong firmware can brick a device — always review
+        <a href="https://github.com/xenusrehan/OtgFastbootFlasher/blob/main/KNOWN_LIMITATIONS.md" style="color: var(--cyan);">KNOWN_LIMITATIONS.md</a>
+        before flashing.
+      </p>
+    </section>
+
+    <footer>
+      <p>
+        Copyright &copy; 2026 Md Rehan Fazal (xenusrehan) &middot; Licensed under
+        <a href="https://github.com/xenusrehan/OtgFastbootFlasher/blob/main/LICENSE">GNU GPL-3.0</a> &middot;
+        <a href="https://github.com/xenusrehan/OtgFastbootFlasher">GitHub</a> &middot;
+        <a href="https://t.me/otgfastbootflasher">Telegram</a>
+      </p>
+    </footer>
+  </main>
+</body>
+</html>
