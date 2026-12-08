@@ -8,7 +8,7 @@ plugins {
 // The application id (package name) is configurable before the first release:
 //   ./gradlew assembleDebug -Potg.applicationId=com.yourcompany.otgflasher
 // The Kotlin package ("namespace") stays com.example.otgfastbootflasher; only the installed identity changes.
-val appId = providers.gradleProperty("otg.applicationId").orElse("com.example.otgfastbootflasher")
+val appId = providers.gradleProperty("otg.applicationId").orElse("com.xenus.off")
 
 // Single source of truth for the app version: edit version.properties, nothing else (see docs/VERSIONING.md).
 // GitHub builds append "+b<run number>.<commit>" so every build identifies itself on the About screen.
