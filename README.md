@@ -1,6 +1,6 @@
 # OTG Fastboot Flasher
 
-An Android tablet app that talks to a **separate Android phone over a USB OTG cable** using the documented Fastboot
+An Android tablet/phone app that talks to a **separate Android device over a USB OTG cable** using the documented Fastboot
 and FastbootD protocols, ADB, a **two-phase Stock ROM Restore planner**, a **Port ROM** flasher for `super.img`
 packages, a distinct **Recovery / ADB Sideload** workflow (`sideload-host`), an opt-in **ADB & Fastboot command
 terminal**, an **ADB debloater** and **in-app updates**. It is a clean-room project guided by the *observable
