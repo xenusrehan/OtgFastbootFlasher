@@ -116,7 +116,6 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.animation:animation")
-    implementation("com.airbnb.android:lottie-compose:6.7.1")
 
     testImplementation("junit:junit:4.13.2")
 }

@@ -35,7 +35,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.otgfastbootflasher.AppViewModel
-import com.example.otgfastbootflasher.R
 import com.example.otgfastbootflasher.BuildConfig
 import com.example.otgfastbootflasher.UpdateDownloadState
 import com.example.otgfastbootflasher.core.update.UpdateStatus
@@ -153,7 +152,7 @@ fun UpdateCard(vm: AppViewModel) {
                                 }
                                 is UpdateDownloadState.Downloading -> {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        AppLottie(resId = R.raw.lottie_update_download, modifier = Modifier.size(48.dp))
+                                        StatusGlyph(Glyph.DOWNLOADING, Modifier.size(48.dp))
                                         StatusPill("DOWNLOADING", Tone.WARN, live = true)
                                     }
                                     val frac = if (dlState.totalBytes > 0L) {
@@ -171,7 +170,7 @@ fun UpdateCard(vm: AppViewModel) {
                                 is UpdateDownloadState.ReadyToInstall -> {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         if (dlState.verified) {
-                                            AppLottie(resId = R.raw.lottie_flash_success, modifier = Modifier.size(48.dp), iterations = 1)
+                                            StatusGlyph(Glyph.SUCCESS, Modifier.size(48.dp))
                                         }
                                         StatusPill(if (dlState.verified) "READY TO INSTALL" else "READY, NOT VERIFIED", if (dlState.verified) Tone.OK else Tone.WARN)
                                     }
@@ -207,7 +206,7 @@ fun UpdateCard(vm: AppViewModel) {
                                 }
                                 is UpdateDownloadState.Failed -> {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        AppLottie(resId = R.raw.lottie_flash_error, modifier = Modifier.size(44.dp), iterations = 1)
+                                        StatusGlyph(Glyph.FAILURE, Modifier.size(44.dp))
                                         Notice(dlState.message, Tone.BAD, modifier = Modifier.weight(1f))
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

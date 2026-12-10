@@ -26,7 +26,6 @@ unaudited; see `KNOWN_LIMITATIONS.md`.
 | kotlinx.coroutines | Apache License 2.0 |
 | AndroidX (core-ktx, activity-compose, lifecycle, documentfile) | Apache License 2.0 |
 | Jetpack Compose (UI, Foundation, Material3, Animation) | Apache License 2.0 |
-| Lottie for Jetpack Compose (`com.airbnb.android:lottie-compose`) | Apache License 2.0 |
 | Gradle Wrapper | Apache License 2.0 |
 | JUnit 4 (tests only, not shipped in the APK) | Eclipse Public License 1.0 |
 | Hamcrest core (tests only) | BSD 3-Clause |

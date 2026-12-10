@@ -11,7 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-// Built-in palette: used on Android 11 and older, and whenever "Use wallpaper colours" is switched off.
+// Built-in palette (blue with a cyan accent): used on Android 11 and older, and whenever "Use wallpaper colours" is switched off.
 // The container roles are set explicitly so selected chips and drawer items match this palette instead of the
 // Material baseline purple.
 private val LightColors = lightColorScheme(
@@ -20,6 +20,10 @@ private val LightColors = lightColorScheme(
     primaryContainer = Color(0xFFDCE6FF),
     onPrimaryContainer = Color(0xFF0B1B4D),
     secondary = Color(0xFF475569),
+    tertiary = Color(0xFF0E7490),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFCFF3FA),
+    onTertiaryContainer = Color(0xFF083344),
     secondaryContainer = Color(0xFFE2E8F0),
     onSecondaryContainer = Color(0xFF1E293B),
     background = Color(0xFFF8FAFC),
@@ -36,11 +40,15 @@ private val DarkColors = darkColorScheme(
     primaryContainer = Color(0xFF22397A),
     onPrimaryContainer = Color(0xFFDCE6FF),
     secondary = Color(0xFFB6C2D2),
+    tertiary = Color(0xFF67E8F9),
+    onTertiary = Color(0xFF083344),
+    tertiaryContainer = Color(0xFF0E4A5C),
+    onTertiaryContainer = Color(0xFFCFF3FA),
     secondaryContainer = Color(0xFF243044),
     onSecondaryContainer = Color(0xFFD5DEEC),
-    background = Color(0xFF0B1220),
-    surface = Color(0xFF111A2B),
-    surfaceVariant = Color(0xFF1B2638),
+    background = Color(0xFF070B14),
+    surface = Color(0xFF0D1424),
+    surfaceVariant = Color(0xFF141D31),
     onSurface = Color(0xFFE5EAF3),
     onSurfaceVariant = Color(0xFFC3CEDD),
     error = Color(0xFFFFA3A3),

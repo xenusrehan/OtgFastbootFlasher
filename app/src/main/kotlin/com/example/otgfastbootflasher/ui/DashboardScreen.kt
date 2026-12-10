@@ -11,7 +11,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.otgfastbootflasher.AppViewModel
-import com.example.otgfastbootflasher.R
 import com.example.otgfastbootflasher.LinkKind
 import com.example.otgfastbootflasher.core.device.TransitionPhase
 import com.example.otgfastbootflasher.core.safety.IdentityVerdict
@@ -27,10 +26,7 @@ fun DashboardScreen(vm: AppViewModel) {
             SectionCard("USB connection", highlight = vm.linkKind != LinkKind.NONE) {
                 val connected = vm.linkKind != LinkKind.NONE
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AppLottie(
-                        resId = if (connected) R.raw.lottie_usb_connected else R.raw.lottie_usb_connect,
-                        modifier = Modifier.size(64.dp),
-                    )
+                    StatusGlyph(if (connected) Glyph.USB_LINKED else Glyph.USB_SEARCHING, Modifier.size(64.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         StatusPill(if (connected) "CONNECTED" else "NOT CONNECTED", if (connected) Tone.OK else Tone.NEUTRAL, live = connected)
                         Text(if (connected) vm.linkLabel else "${vm.usbScan.candidates.size} Fastboot/ADB interface(s) visible")
@@ -74,7 +70,7 @@ fun DashboardScreen(vm: AppViewModel) {
             SectionCard("Current operation") {
                 if (vm.running) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        AppLottie(resId = R.raw.lottie_flashing_chip, modifier = Modifier.size(56.dp))
+                        StatusGlyph(Glyph.WORKING, Modifier.size(56.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(vm.runTitle)
                             Text(vm.phase)

@@ -29,9 +29,12 @@ Current version: see `version.properties` (also shown in Settings and diagnostic
 | **Operation history** | Past runs and their outcome. |
 | **Settings and diagnostics** | Appearance (wallpaper colours on Android 12+), App updates, redacted log export, version and licence information. |
 
-**Look and feel (1.5.x).** Built with Material 3 and Material You dynamic wallpaper colours on Android 12+
-(toggleable in **Settings and diagnostics → Appearance**; green, amber and red status colours stay fixed for clarity),
-plus smooth Compose transitions and six custom Lottie vector animations.
+**Look and feel (1.7.0).** Built with Material 3 and Material You dynamic wallpaper colours on Android 12+
+(toggleable in **Settings and diagnostics → Appearance**; green, amber and red status colours stay fixed for clarity).
+The motion is drawn natively in Compose, with no animation files: a slow aurora glow behind the app, gradient-edged
+cards, status pictures for connecting / flashing / downloading / success / failure, a link light, and a progress bar with a
+moving sheen. The effects are always on, except when Android itself is set to no animations; status is always also
+written in words.
 
 ## Verification status (read this first)
 
@@ -105,7 +108,7 @@ core/   plain Kotlin/JVM, no Android dependency, unit-tested against fake Fastbo
   logging/     redaction + in-memory log
 app/    Android: USB host, SAF import, Compose UI (Stock Restore, Port ROM, terminal, debloater, Recovery / Sideload), view model, in-app updater (data/)
         assets/oplus/  two proprietary vendor partition images (see THIRD_PARTY_NOTICES.md)
-        res/raw/       six custom Lottie vector animations
+        ui/Fx.kt       native Compose motion: status glyphs, aurora background, link light, progress bar
 profiles/ device compatibility profiles bundled as assets
 ```
 See `docs/SAFETY_ARCHITECTURE.md` for how the safety rules are enforced in code, `docs/DEVICE_PROFILES.md` for the profile

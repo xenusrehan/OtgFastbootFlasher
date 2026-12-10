@@ -1,11 +1,5 @@
 package com.example.otgfastbootflasher.ui
 
-import androidx.annotation.RawRes
-import com.airbnb.lottie.compose.LottieAnimation
-import com.airbnb.lottie.compose.LottieCompositionSpec
-import com.airbnb.lottie.compose.LottieConstants
-import com.airbnb.lottie.compose.animateLottieCompositionAsState
-import com.airbnb.lottie.compose.rememberLottieComposition
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -23,6 +17,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -32,6 +27,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,7 +37,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,20 +48,48 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 
 @Composable
 fun ScreenTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+    val scheme = MaterialTheme.colorScheme
+    val fx = LocalFxEnabled.current
+    // A short gradient rule under the title draws itself in from the left each time a screen opens.
+    val grow = remember { Animatable(if (fx) 0f else 1f) }
+    LaunchedEffect(fx) {
+        if (fx) grow.animateTo(1f, tween(durationMillis = 520, easing = FastOutSlowInEasing)) else grow.snapTo(1f)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text,
+            style = MaterialTheme.typography.headlineSmall,
+            letterSpacing = 0.3.sp,
+            modifier = Modifier.semantics { heading() },
+        )
+        Box(
+            Modifier
+                .width(56.dp)
+                .height(3.dp)
+                .graphicsLayer {
+                    scaleX = grow.value
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                }
+                .clip(RoundedCornerShape(50))
+                .background(Brush.horizontalGradient(listOf(scheme.primary, scheme.tertiary))),
+        )
+    }
 }
 
 /** [highlight] tints the card with the theme's primary container (it follows the wallpaper colours). */
@@ -83,6 +106,26 @@ fun SectionCard(title: String, modifier: Modifier = Modifier, highlight: Boolean
         animationSpec = tween(durationMillis = 320),
         label = "cardContent",
     )
+    // Hairline gradient edge: brighter and more colourful on a highlighted card.
+    val edge: Float by animateFloatAsState(
+        targetValue = if (highlight) 1f else 0f,
+        animationSpec = tween(durationMillis = 320),
+        label = "cardEdge",
+    )
+    val border = BorderStroke(
+        1.dp,
+        Brush.linearGradient(
+            listOf(
+                scheme.primary.copy(alpha = 0.30f + 0.45f * edge),
+                scheme.tertiary.copy(alpha = 0.10f + 0.40f * edge),
+            ),
+        ),
+    )
+    val fx = LocalFxEnabled.current
+    val tick = remember { Animatable(if (fx) 0f else 1f) }
+    LaunchedEffect(fx) {
+        if (fx) tick.animateTo(1f, tween(durationMillis = 480, easing = FastOutSlowInEasing)) else tick.snapTo(1f)
+    }
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -92,10 +135,26 @@ fun SectionCard(title: String, modifier: Modifier = Modifier, highlight: Boolean
                     stiffness = Spring.StiffnessMediumLow,
                 ),
             ),
+        shape = RoundedCornerShape(20.dp),
+        border = border,
         colors = CardDefaults.cardColors(containerColor = container, contentColor = onContainer),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier
+                        .size(width = 3.dp, height = 16.dp)
+                        .graphicsLayer { scaleY = tick.value }
+                        .clip(RoundedCornerShape(50))
+                        .background(Brush.verticalGradient(listOf(scheme.primary, scheme.tertiary))),
+                )
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    letterSpacing = 0.2.sp,
+                    modifier = Modifier.semantics { heading() },
+                )
+            }
             content()
         }
     }
@@ -235,26 +294,6 @@ fun DestructiveButton(text: String, enabled: Boolean, onClick: () -> Unit) {
 }
 
 
-@Composable
-fun AppLottie(
-    @RawRes resId: Int,
-    modifier: Modifier = Modifier,
-    iterations: Int = LottieConstants.IterateForever,
-    speed: Float = 1f,
-) {
-    val composition by rememberLottieComposition(LottieCompositionSpec.RawRes(resId))
-    val progress by animateLottieCompositionAsState(
-        composition = composition,
-        iterations = iterations,
-        speed = speed,
-    )
-    LottieAnimation(
-        composition = composition,
-        progress = { progress },
-        modifier = modifier,
-    )
-}
-
 /**
  * Fades a block in and lifts it a few dp, [index] x 45 ms after it first appears. The block is laid out from the start,
  * so nothing below it jumps while it animates. Used for the card stack on the Dashboard.
@@ -276,19 +315,15 @@ fun StaggeredEntrance(index: Int, content: @Composable () -> Unit) {
 
 @Composable
 fun SmoothProgressBar(progress: Float?, modifier: Modifier = Modifier) {
-    val barModifier = modifier
-        .fillMaxWidth()
-        .height(8.dp)
-        .clip(RoundedCornerShape(50))
     if (progress != null) {
         val animated by animateFloatAsState(
             targetValue = progress.coerceIn(0f, 1f),
             animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
             label = "smoothProgress",
         )
-        LinearProgressIndicator(progress = { animated }, modifier = barModifier)
+        GlowBar(animated, modifier)
     } else {
-        LinearProgressIndicator(modifier = barModifier)
+        GlowBar(null, modifier)
     }
 }
 

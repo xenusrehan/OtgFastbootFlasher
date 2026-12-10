@@ -16,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.otgfastbootflasher.AppViewModel
-import com.example.otgfastbootflasher.R
 import com.example.otgfastbootflasher.LinkKind
 
 @Composable
@@ -26,9 +25,9 @@ fun ConnectScreen(vm: AppViewModel) {
 
         SectionCard("How to connect") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                AppLottie(
-                    resId = if (vm.linkKind != LinkKind.NONE) R.raw.lottie_usb_connected else R.raw.lottie_usb_connect,
-                    modifier = Modifier.size(72.dp),
+                StatusGlyph(
+                    if (vm.linkKind != LinkKind.NONE) Glyph.USB_LINKED else Glyph.USB_SEARCHING,
+                    Modifier.size(72.dp),
                 )
                 StatusPill(
                     if (vm.linkKind != LinkKind.NONE) "USB OTG LINK ACTIVE" else "WAITING FOR USB OTG",

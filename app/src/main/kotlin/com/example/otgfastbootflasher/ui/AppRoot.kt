@@ -15,6 +15,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,10 +40,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.otgfastbootflasher.AppViewModel
+import com.example.otgfastbootflasher.LinkKind
 
 enum class Screen(val label: String) {
     DASHBOARD("Dashboard"),
@@ -72,32 +77,57 @@ fun AppRoot(vm: AppViewModel) {
     // The Surface also sets the default text colour (onBackground). Without it, text outside a card falls back to
     // Compose's default of black, which is unreadable on the dark background.
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
-        BoxWithConstraints(Modifier.fillMaxSize().navigationBarsPadding()) {
-            val wide = maxWidth >= 720.dp
-            if (wide) {
-                PermanentNavigationDrawer(
-                    drawerContent = {
-                        PermanentDrawerSheet(Modifier.width(240.dp)) {
-                            Column(Modifier.statusBarsPadding().verticalScroll(rememberScrollState()).padding(8.dp)) {
-                                Text("OTG Fastboot Flasher", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(12.dp))
-                                Screen.entries.forEach { s ->
-                                    NavigationDrawerItem(label = { Text(s.label) }, selected = s == screen, onClick = { screen = s })
+        Box(Modifier.fillMaxSize()) {
+            AuroraLayer()
+            BoxWithConstraints(Modifier.fillMaxSize().navigationBarsPadding()) {
+                val wide = maxWidth >= 720.dp
+                if (wide) {
+                    PermanentNavigationDrawer(
+                        drawerContent = {
+                            PermanentDrawerSheet(Modifier.width(240.dp)) {
+                                Column(Modifier.statusBarsPadding().verticalScroll(rememberScrollState()).padding(8.dp)) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("OTG Fastboot Flasher", style = MaterialTheme.typography.titleMedium)
+                                        LinkIndicator(vm)
+                                    }
+                                    Screen.entries.forEach { s ->
+                                        NavigationDrawerItem(label = { Text(s.label) }, selected = s == screen, onClick = { screen = s })
+                                    }
                                 }
                             }
-                        }
-                    },
-                ) {
-                    Content(vm, screen) { screen = it }
-                }
-            } else {
-                Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Screen.entries.forEach { s -> FilterChip(selected = s == screen, onClick = { screen = s }, label = { Text(s.label) }) }
+                        },
+                    ) {
+                        Content(vm, screen) { screen = it }
                     }
-                    Content(vm, screen) { screen = it }
+                } else {
+                    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LinkIndicator(vm)
+                            Screen.entries.forEach { s -> FilterChip(selected = s == screen, onClick = { screen = s }, label = { Text(s.label) }) }
+                        }
+                        Content(vm, screen) { screen = it }
+                    }
                 }
             }
         }
+    }
+}
+
+/** Small status light and word: the word says it, the light only repeats it. */
+@Composable
+private fun LinkIndicator(vm: AppViewModel) {
+    val (tone, label) = when {
+        vm.running -> Tone.WARN to "RUNNING"
+        vm.linkKind != LinkKind.NONE -> Tone.OK to "LINKED"
+        else -> Tone.NEUTRAL to "NO LINK"
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        StatusLed(tone, active = tone != Tone.NEUTRAL)
+        Text(label, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, letterSpacing = 1.sp)
     }
 }
 

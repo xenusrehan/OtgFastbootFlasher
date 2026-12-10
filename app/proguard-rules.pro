@@ -6,5 +6,5 @@
 # warning for sideloaded installs: it did not make the warning go away.)
 -dontobfuscate
 
-# Okio (used by Lottie) references compile-only JSR-305 annotations.
+# Harmless leftover from the Lottie library (Okio referenced compile-only JSR-305 annotations); Lottie was removed in 1.7.0.
 -dontwarn javax.annotation.**

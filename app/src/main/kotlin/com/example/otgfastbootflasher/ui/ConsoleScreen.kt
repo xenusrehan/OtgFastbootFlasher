@@ -12,7 +12,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.otgfastbootflasher.AppViewModel
-import com.example.otgfastbootflasher.R
 import com.example.otgfastbootflasher.LinkKind
 import com.example.otgfastbootflasher.core.operations.OverallStatus
 import com.example.otgfastbootflasher.core.operations.StepStatus
@@ -27,7 +26,7 @@ fun ConsoleScreen(vm: AppViewModel, onOpenPlan: () -> Unit = {}) {
         SectionCard(if (vm.running) "Running: ${vm.runTitle}" else "Status") {
             if (vm.running) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AppLottie(resId = R.raw.lottie_flashing_chip, modifier = Modifier.size(64.dp))
+                    StatusGlyph(Glyph.WORKING, Modifier.size(64.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         StatusPill("IN PROGRESS", Tone.WARN, live = true)
                         Text(vm.phase)
@@ -53,13 +52,13 @@ fun ConsoleScreen(vm: AppViewModel, onOpenPlan: () -> Unit = {}) {
 
         vm.lastReport?.let { r ->
             SectionCard("Last Fastboot result") {
-                val resLottie = when (r.overall) {
-                    OverallStatus.SUCCEEDED -> R.raw.lottie_flash_success
-                    OverallStatus.FAILED, OverallStatus.UNCONFIRMED -> R.raw.lottie_flash_error
+                val resultGlyph = when (r.overall) {
+                    OverallStatus.SUCCEEDED -> Glyph.SUCCESS
+                    OverallStatus.FAILED, OverallStatus.UNCONFIRMED -> Glyph.FAILURE
                     else -> null
                 }
-                if (resLottie != null) {
-                    AppLottie(resId = resLottie, modifier = Modifier.size(56.dp), iterations = 1)
+                if (resultGlyph != null) {
+                    StatusGlyph(resultGlyph, Modifier.size(56.dp))
                 }
                 when (r.overall) {
                     OverallStatus.SUCCEEDED -> StatusPill("SUCCEEDED - every step acknowledged and checked", Tone.OK)
@@ -77,13 +76,13 @@ fun ConsoleScreen(vm: AppViewModel, onOpenPlan: () -> Unit = {}) {
 
         vm.lastSideloadReport?.let { sr ->
             SectionCard("Last Recovery / ADB Sideload result") {
-                val slLottie = when (sr.status) {
-                    OverallStatus.SUCCEEDED -> R.raw.lottie_flash_success
-                    OverallStatus.FAILED, OverallStatus.UNCONFIRMED -> R.raw.lottie_flash_error
+                val sideloadGlyph = when (sr.status) {
+                    OverallStatus.SUCCEEDED -> Glyph.SUCCESS
+                    OverallStatus.FAILED, OverallStatus.UNCONFIRMED -> Glyph.FAILURE
                     else -> null
                 }
-                if (slLottie != null) {
-                    AppLottie(resId = slLottie, modifier = Modifier.size(56.dp), iterations = 1)
+                if (sideloadGlyph != null) {
+                    StatusGlyph(sideloadGlyph, Modifier.size(56.dp))
                 }
                 when (sr.status) {
                     OverallStatus.SUCCEEDED -> StatusPill("SUCCEEDED - recovery reported DONEDONE", Tone.OK)

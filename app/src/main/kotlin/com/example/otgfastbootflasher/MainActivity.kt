@@ -5,8 +5,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
 import com.example.otgfastbootflasher.ui.AppRoot
+import com.example.otgfastbootflasher.ui.LocalFxEnabled
 import com.example.otgfastbootflasher.ui.OtgTheme
+import com.example.otgfastbootflasher.ui.rememberFxEnabled
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -15,7 +18,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             OtgTheme(dynamicColor = vm.useDynamicColor) {
-                AppRoot(vm)
+                CompositionLocalProvider(LocalFxEnabled provides rememberFxEnabled()) {
+                    AppRoot(vm)
+                }
             }
         }
     }
