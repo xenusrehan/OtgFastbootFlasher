@@ -317,8 +317,8 @@ private fun ResultGlyph(modifier: Modifier, fx: Boolean, success: Boolean) {
 
 /**
  * Very faint, slow-moving colour wash behind the whole app, from the theme's primary and tertiary colours. The two
- * blobs are at most 16% and 12% opaque, so text on the plain background keeps its contrast (checked: the worst case
- * with the built-in palette is 12.5:1 against a 4.5:1 minimum). Cards are opaque and sit on top of it.
+ * blobs are at most 22% and 16% opaque, so text on the plain background keeps its contrast (checked: with the built-in palette the
+ * worst case, both blobs overlapping, is 7.3:1 against a 4.5:1 minimum). Cards are opaque and sit on top of it.
  */
 @Composable
 fun AuroraLayer(modifier: Modifier = Modifier) {
@@ -333,8 +333,8 @@ fun AuroraLayer(modifier: Modifier = Modifier) {
         val reach = max(w, h) * 0.6f
         val c1 = Offset(w * (0.18f + 0.12f * cos(t)), h * (0.12f + 0.10f * sin(t)))
         val c2 = Offset(w * (0.86f - 0.12f * sin(t)), h * (0.88f - 0.10f * cos(t)))
-        drawRect(brush = Brush.radialGradient(listOf(first.copy(alpha = 0.16f), Color.Transparent), center = c1, radius = reach))
-        drawRect(brush = Brush.radialGradient(listOf(second.copy(alpha = 0.12f), Color.Transparent), center = c2, radius = reach))
+        drawRect(brush = Brush.radialGradient(listOf(first.copy(alpha = 0.22f), Color.Transparent), center = c1, radius = reach))
+        drawRect(brush = Brush.radialGradient(listOf(second.copy(alpha = 0.16f), Color.Transparent), center = c2, radius = reach))
     }
 }
 

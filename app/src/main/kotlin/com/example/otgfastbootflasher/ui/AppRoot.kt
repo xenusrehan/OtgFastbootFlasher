@@ -97,7 +97,11 @@ fun AppRoot(vm: AppViewModel) {
                             }
                         },
                     ) {
-                        Content(vm, screen) { screen = it }
+                        // The drawer already keeps clear of the status bar; the content must too, or the screen title
+                        // sits in the same band as the clock and status icons (seen on the tablet in 1.7.0).
+                        Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                            Content(vm, screen) { screen = it }
+                        }
                     }
                 } else {
                     Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -170,10 +174,12 @@ private fun Content(vm: AppViewModel, screen: Screen, go: (Screen) -> Unit) {
                 val forward = targetState.ordinal >= initialState.ordinal
                 val enterOffset: (Int) -> Int = { full -> if (forward) full / 10 else -full / 10 }
                 val exitOffset: (Int) -> Int = { full -> if (forward) -full / 14 else full / 14 }
-                (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                    slideInHorizontally(tween(240, easing = FastOutSlowInEasing), initialOffsetX = enterOffset) +
-                    scaleIn(tween(240, easing = FastOutSlowInEasing), initialScale = 0.985f)) togetherWith
-                    (fadeOut(tween(150)) + slideOutHorizontally(tween(180), targetOffsetX = exitOffset))
+                // Fade-through: the old screen is gone after 90 ms, then the new one comes in. Before (1.7.0) both were
+                // half-visible on top of each other for ~150 ms and their text overlapped.
+                (fadeIn(tween(200, delayMillis = 90, easing = FastOutSlowInEasing)) +
+                    slideInHorizontally(tween(240, delayMillis = 90, easing = FastOutSlowInEasing), initialOffsetX = enterOffset) +
+                    scaleIn(tween(240, delayMillis = 90, easing = FastOutSlowInEasing), initialScale = 0.985f)) togetherWith
+                    (fadeOut(tween(90)) + slideOutHorizontally(tween(90), targetOffsetX = exitOffset))
             },
             label = "screenTransition",
         ) { active ->
