@@ -7,6 +7,8 @@ import com.example.otgfastbootflasher.core.transport.TransportIoException
 import com.example.otgfastbootflasher.core.transport.TransportTimeoutException
 import com.example.otgfastbootflasher.core.firmware.AndroidSparse
 import com.example.otgfastbootflasher.core.firmware.ImageSource
+import com.example.otgfastbootflasher.core.firmware.VbmetaFormatException
+import com.example.otgfastbootflasher.core.firmware.VbmetaPatcher
 import com.example.otgfastbootflasher.core.firmware.SparseFormatException
 import com.example.otgfastbootflasher.core.firmware.SparsePieceStream
 import com.example.otgfastbootflasher.core.firmware.SparsePlan
@@ -170,33 +172,46 @@ class FastbootClient(
         source: ImageSource,
         maxDownloadBytes: Long? = null,
         fastbootdMode: Boolean = false,
+        disableVerity: Boolean = false,
+        disableVerification: Boolean = false,
         cancel: CancelSignal = CancelSignal.NEVER,
         listener: FastbootActivityListener = object : FastbootActivityListener {},
     ): FastbootResult {
         requirePartitionName(partition)
+        val effectiveSource = if (disableVerity || disableVerification) {
+            try {
+                val flagsText = VbmetaPatcher.formatFlags(disableVerity, disableVerification)
+                listener.onInfo("Patching AVB0 header in memory ($flagsText) for '$partition'...")
+                VbmetaPatcher.patchSource(partition, source, disableVerity, disableVerification)
+            } catch (e: VbmetaFormatException) {
+                return FastbootResult.Failed(e.message ?: "Invalid vbmeta image", emptyList())
+            }
+        } else {
+            source
+        }
         val maxDl = maxDownloadBytes?.takeIf { it > 0L }
         val fastbootdCap = 64L * 1024 * 1024
         val capped = maxDl != null && fastbootdMode && fastbootdCap in 4096L..maxDl
         val pieceLimit = if (capped) fastbootdCap else maxDl
-        if (maxDl != null && pieceLimit != null && source.size > pieceLimit) {
+        if (maxDl != null && pieceLimit != null && effectiveSource.size > pieceLimit) {
             val plan = try {
-                AndroidSparse.plan(source, pieceLimit)
+                AndroidSparse.plan(effectiveSource, pieceLimit)
             } catch (e: SparseFormatException) {
-                if (capped && source.size <= maxDl) {
+                if (capped && effectiveSource.size <= maxDl) {
                     null
                 } else {
                     return FastbootResult.Failed(
-                        "Image (${source.size} bytes) exceeds download limit ($pieceLimit bytes) and cannot be split: ${e.message}",
+                        "Image (${effectiveSource.size} bytes) exceeds download limit ($pieceLimit bytes) and cannot be split: ${e.message}",
                         emptyList(),
                     )
                 }
             }
             if (plan != null) {
-                listener.onInfo("Splitting ${source.name} into ${plan.pieces.size} sparse piece(s) (limit $pieceLimit bytes)...")
-                return source.open().use { flashSparseUnchecked(partition, plan, it, cancel, listener) }
+                listener.onInfo("Splitting ${effectiveSource.name} into ${plan.pieces.size} sparse piece(s) (limit $pieceLimit bytes)...")
+                return effectiveSource.open().use { flashSparseUnchecked(partition, plan, it, cancel, listener) }
             }
         }
-        return source.open().use { flashUnchecked(partition, source.size, it, cancel, listener) }
+        return effectiveSource.open().use { flashUnchecked(partition, effectiveSource.size, it, cancel, listener) }
     }
 
     // ---------------------------------------------------------------- cable test (writes nothing to the phone)

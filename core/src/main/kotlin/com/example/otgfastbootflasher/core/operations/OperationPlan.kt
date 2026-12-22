@@ -3,6 +3,7 @@ package com.example.otgfastbootflasher.core.operations
 import com.example.otgfastbootflasher.core.fastboot.FastbootClient
 import com.example.otgfastbootflasher.core.firmware.Hex
 import com.example.otgfastbootflasher.core.firmware.Sha256
+import com.example.otgfastbootflasher.core.firmware.VbmetaPatcher
 import java.util.UUID
 
 enum class RebootTarget { NORMAL, BOOTLOADER, FASTBOOTD, RECOVERY, SIDELOAD }
@@ -22,10 +23,21 @@ sealed class OperationStep {
     /** Canonical, unambiguous text. It is shown to the user and hashed into the plan hash. */
     abstract fun canonical(): String
 
-    data class Flash(val partition: String, val imageName: String, val imageSize: Long, val imageSha256: String) : OperationStep() {
+    data class Flash(
+        val partition: String,
+        val imageName: String,
+        val imageSize: Long,
+        val imageSha256: String,
+        val disableVerity: Boolean = false,
+        val disableVerification: Boolean = false,
+    ) : OperationStep() {
         override val isDestructive get() = true
         override val destructiveCategory get() = DestructiveCategory.FLASH
-        override fun canonical() = "flash|$partition|$imageName|$imageSize|$imageSha256"
+        override fun canonical(): String {
+            val base = "flash|$partition|$imageName|$imageSize|$imageSha256"
+            val flags = VbmetaPatcher.formatFlags(disableVerity, disableVerification)
+            return if (flags.isEmpty()) base else "$base|$flags"
+        }
     }
 
     data class DeleteLogicalPartition(val partition: String) : OperationStep() {
@@ -185,7 +197,11 @@ class OperationPlan private constructor(
     /** Human-readable lines, e.g. for the confirmation dialog. */
     fun describe(): List<String> = steps.mapIndexed { i, s ->
         "${i + 1}. " + when (s) {
-            is OperationStep.Flash -> "FLASH ${s.imageName} (${s.imageSize} bytes, sha256 ${s.imageSha256.take(12)}…) -> partition '${s.partition}'"
+            is OperationStep.Flash -> {
+                val flags = VbmetaPatcher.formatFlags(s.disableVerity, s.disableVerification)
+                val suffix = if (flags.isEmpty()) "" else " [$flags]"
+                "FLASH ${s.imageName} (${s.imageSize} bytes, sha256 ${s.imageSha256.take(12)}…) -> partition '${s.partition}'$suffix"
+            }
             is OperationStep.DeleteLogicalPartition -> "DELETE LOGICAL PARTITION '${s.partition}' (if present in super)"
             is OperationStep.CreateLogicalPartition -> "CREATE LOGICAL PARTITION '${s.partition}' (${s.sizeBytes} bytes in super)"
             is OperationStep.ResizeLogicalPartition -> "RESIZE LOGICAL PARTITION '${s.partition}' to ${s.sizeBytes} bytes"

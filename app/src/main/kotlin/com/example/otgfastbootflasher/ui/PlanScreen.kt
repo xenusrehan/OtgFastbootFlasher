@@ -44,6 +44,7 @@ import com.example.otgfastbootflasher.AppViewModel
 import com.example.otgfastbootflasher.LinkKind
 import com.example.otgfastbootflasher.PlanKind
 import com.example.otgfastbootflasher.core.device.DeviceMode
+import com.example.otgfastbootflasher.core.firmware.VbmetaPatcher
 import com.example.otgfastbootflasher.core.device.PartitionClasses
 import com.example.otgfastbootflasher.core.operations.OperationPlan
 import com.example.otgfastbootflasher.core.operations.OperationStep
@@ -409,13 +410,33 @@ private fun FlashEditor(vm: AppViewModel) {
             }
         }
         vm.flashRows.forEach { row ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Checkbox(checked = row.include, onCheckedChange = { row.include = it })
-                Column(Modifier.weight(1f)) {
-                    Text(row.imageName)
-                    Text(formatBytes(row.size), style = MaterialTheme.typography.bodySmall)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Checkbox(checked = row.include, onCheckedChange = { row.include = it })
+                    Column(Modifier.weight(1f)) {
+                        Text(row.imageName)
+                        Text(formatBytes(row.size), style = MaterialTheme.typography.bodySmall)
+                    }
+                    OutlinedTextField(value = row.partition, onValueChange = { row.partition = it }, label = { Text("Partition") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
-                OutlinedTextField(value = row.partition, onValueChange = { row.partition = it }, label = { Text("Partition") }, singleLine = true, modifier = Modifier.weight(1f))
+                if (VbmetaPatcher.isVbmetaPartition(row.partition)) {
+                    FlowRow(
+                        modifier = Modifier.padding(start = 48.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        FilterChip(
+                            selected = row.disableVerity,
+                            onClick = { row.disableVerity = !row.disableVerity },
+                            label = { Text("--disable-verity") },
+                        )
+                        FilterChip(
+                            selected = row.disableVerification,
+                            onClick = { row.disableVerification = !row.disableVerification },
+                            label = { Text("--disable-verification") },
+                        )
+                    }
+                }
             }
         }
         val allowed = vm.selectedProfile?.flashAllowlist?.sorted().orEmpty()

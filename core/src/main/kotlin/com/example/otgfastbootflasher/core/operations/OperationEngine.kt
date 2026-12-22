@@ -12,6 +12,8 @@ import com.example.otgfastbootflasher.core.fastboot.FastbootResult
 import com.example.otgfastbootflasher.core.firmware.AndroidSparse
 import com.example.otgfastbootflasher.core.firmware.PayloadPartitionImageSource
 import com.example.otgfastbootflasher.core.firmware.Sha256
+import com.example.otgfastbootflasher.core.firmware.VbmetaFormatException
+import com.example.otgfastbootflasher.core.firmware.VbmetaPatcher
 import com.example.otgfastbootflasher.core.firmware.SparseFormatException
 import com.example.otgfastbootflasher.core.logging.OperationLog
 import com.example.otgfastbootflasher.core.safety.LiveState
@@ -304,6 +306,23 @@ class OperationEngine(
                                 violations = listOf(Violation(ViolationCode.IMAGE_CHANGED, "Image content differs from the confirmed plan")))
                         }
                         if (cancel.isCancelled()) return StepOutcome(step, StepStatus.CANCELLED, "Cancelled before sending; nothing was written")
+                        val effectiveSource = if (step.disableVerity || step.disableVerification) {
+                            val flagsText = VbmetaPatcher.formatFlags(step.disableVerity, step.disableVerification)
+                            listener.onPhase(index, "Patching AVB0 header ($flagsText) for '${step.partition}'")
+                            log?.add("Patching AVB0 header in memory ($flagsText) for '${step.partition}'")
+                            try {
+                                VbmetaPatcher.patchSource(step.partition, image.source, step.disableVerity, step.disableVerification)
+                            } catch (e: VbmetaFormatException) {
+                                return StepOutcome(
+                                    step,
+                                    StepStatus.BLOCKED,
+                                    "Refused: ${e.message}",
+                                    violations = listOf(Violation(ViolationCode.IMAGE_CORRUPT, e.message ?: "Invalid vbmeta image")),
+                                )
+                            }
+                        } else {
+                            image.source
+                        }
                         val maxDownload = live?.maxDownloadSize ?: verified.snapshot.maxDownloadSize
                         val mode = live?.mode ?: verified.snapshot.mode
                         val capped = maxDownload != null && mode == DeviceMode.FASTBOOTD && ctx.profile?.allowChunkedDownload == true &&
@@ -333,7 +352,7 @@ class OperationEngine(
                             }
                         } else {
                             listener.onPhase(index, "Sending image to partition '${step.partition}'")
-                            image.source.open().use { client.flashUnchecked(step.partition, step.imageSize, it, cancel, fbListener) }
+                            effectiveSource.open().use { client.flashUnchecked(step.partition, effectiveSource.size, it, cancel, fbListener) }
                         }
                     } finally {
                         (image.source as? PayloadPartitionImageSource)?.evictStaged()

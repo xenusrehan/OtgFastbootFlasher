@@ -45,6 +45,7 @@ import com.example.otgfastbootflasher.core.fastboot.FastbootIdentityReader
 import com.example.otgfastbootflasher.core.fastboot.LinkTestListener
 import com.example.otgfastbootflasher.core.fastboot.LinkTestResult
 import com.example.otgfastbootflasher.core.firmware.AndroidSparse
+import com.example.otgfastbootflasher.core.firmware.VbmetaPatcher
 import com.example.otgfastbootflasher.core.firmware.BoundedIo
 import com.example.otgfastbootflasher.core.firmware.ChecksumReference
 import com.example.otgfastbootflasher.core.firmware.ChecksumState
@@ -145,6 +146,8 @@ class FlashRow(val imageName: String, val size: Long, initialPartition: String) 
     /** Nothing is selected by default: packages are never flashed blindly. */
     var include by mutableStateOf(false)
     var partition by mutableStateOf(initialPartition)
+    var disableVerity by mutableStateOf(false)
+    var disableVerification by mutableStateOf(false)
 }
 
 /** The user's manual confirmation of the target product and partitions, captured at the moment they ticked the box. */
@@ -1019,13 +1022,16 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         commandRunning = true
         commandCancellable = true
         commandTransferProgress = 0L to image.sizeBytes
-        val cmdLine = "fastboot flash $part ${image.name}"
+        val avbFlags = VbmetaPatcher.formatFlags(cmd.disableVerity, cmd.disableVerification)
+        val flagPrefix = if (avbFlags.isEmpty()) "" else "$avbFlags "
+        val cmdLine = "fastboot ${flagPrefix}flash $part ${image.name}"
         if (commandHistory.firstOrNull() != cmdLine) {
             commandHistory.add(0, cmdLine)
             if (commandHistory.size > 20) commandHistory.removeAt(commandHistory.lastIndex)
         }
-        commandOutput += "$ $cmdLine   [wire: flash:$part · ${image.sizeBytes} bytes]"
-        log.add("Terminal flash: $part <- ${image.name} (${image.sizeBytes} bytes)")
+        val flagNote = if (avbFlags.isEmpty()) "" else " · $avbFlags"
+        commandOutput += "$ $cmdLine   [wire: flash:$part · ${image.sizeBytes} bytes$flagNote]"
+        log.add("Terminal flash: $part <- ${image.name} (${image.sizeBytes} bytes$flagNote)")
         viewModelScope.launch(io) {
             val started = SystemClock.elapsedRealtime()
             var lastUiProgressMs = 0L
@@ -1040,6 +1046,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                     source = source,
                     maxDownloadBytes = maxDl,
                     fastbootdMode = isFastbootd,
+                    disableVerity = cmd.disableVerity,
+                    disableVerification = cmd.disableVerification,
                     cancel = CancelSignal { terminalCancelFlag.get() },
                     listener = object : FastbootActivityListener {
                         override fun onInfo(message: String) = postUi { commandOutput += "  (bootloader) $message" }
@@ -1626,7 +1634,16 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             PlanKind.FLASH -> {
                 val flashes = flashRows.filter { it.include }.map { r ->
                     val img = pkg?.image(r.imageName)
-                    OperationStep.Flash(r.partition.trim(), r.imageName, img?.size ?: 0L, img?.sha256.orEmpty())
+                    val targetPart = r.partition.trim()
+                    val isVbmeta = VbmetaPatcher.isVbmetaPartition(targetPart)
+                    OperationStep.Flash(
+                        partition = targetPart,
+                        imageName = r.imageName,
+                        imageSize = img?.size ?: 0L,
+                        imageSha256 = img?.sha256.orEmpty(),
+                        disableVerity = isVbmeta && r.disableVerity,
+                        disableVerification = isVbmeta && r.disableVerification,
+                    )
                 }
                 if (rebootAfterFlash && flashes.isNotEmpty()) flashes + OperationStep.Reboot(RebootTarget.NORMAL) else flashes
             }

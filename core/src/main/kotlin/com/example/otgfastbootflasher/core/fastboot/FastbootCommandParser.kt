@@ -2,6 +2,7 @@ package com.example.otgfastbootflasher.core.fastboot
 
 import com.example.otgfastbootflasher.core.device.DeviceProfile
 import com.example.otgfastbootflasher.core.device.DeviceSnapshot
+import com.example.otgfastbootflasher.core.firmware.VbmetaPatcher
 import com.example.otgfastbootflasher.core.safety.IdentityVerdict
 import com.example.otgfastbootflasher.core.safety.IdentityVerifier
 
@@ -14,6 +15,8 @@ data class ParsedFastbootCommand(
     val expectsDisconnect: Boolean = false,
     val isBootloaderLock: Boolean = false,
     val flashPartition: String? = null,
+    val disableVerity: Boolean = false,
+    val disableVerification: Boolean = false,
 )
 
 sealed class FastbootCommandParseResult {
@@ -123,14 +126,49 @@ object FastbootCommandParser {
         }
         if (tokens.isEmpty()) return FastbootCommandParseResult.Invalid("Enter a command after 'fastboot'.")
 
+        var disableVerity = false
+        var disableVerification = false
+        while (tokens.isNotEmpty()) {
+            when (tokens.first().lowercase()) {
+                "--disable-verity" -> {
+                    disableVerity = true
+                    tokens.removeAt(0)
+                }
+                "--disable-verification" -> {
+                    disableVerification = true
+                    tokens.removeAt(0)
+                }
+                else -> break
+            }
+        }
+        if (tokens.isEmpty()) {
+            return FastbootCommandParseResult.Invalid("Enter a command after AVB flags (e.g. fastboot --disable-verity --disable-verification flash vbmeta).")
+        }
+
         val cmd = tokens[0].lowercase()
-        val args = tokens.drop(1)
+        val rawArgs = tokens.drop(1)
+        val args = if (cmd == "flash") {
+            val filtered = ArrayList<String>(rawArgs.size)
+            for (tok in rawArgs) {
+                when (tok.lowercase()) {
+                    "--disable-verity" -> disableVerity = true
+                    "--disable-verification" -> disableVerification = true
+                    else -> filtered += tok
+                }
+            }
+            filtered
+        } else {
+            if (disableVerity || disableVerification) {
+                return FastbootCommandParseResult.Invalid("--disable-verity / --disable-verification can only be used with 'flash <vbmeta*>'.")
+            }
+            rawArgs
+        }
 
         val parsed = when {
             cmd == "flash" -> {
                 if (args.isEmpty() || args.size > 2) {
                     return FastbootCommandParseResult.Invalid(
-                        "Usage: fastboot flash <partition> [filename] (pick the .img file or press Run to choose one)",
+                        "Usage: fastboot [--disable-verity] [--disable-verification] flash <partition> [filename] (pick the .img file or press Run to choose one)",
                     )
                 }
                 val part = args[0]
@@ -142,13 +180,26 @@ object FastbootCommandParser {
                         "Refused: '$part' is a critical boot-chain, raw LUN, or calibration partition and cannot be flashed from the terminal (hard-brick / IMEI loss risk).",
                     )
                 }
-                val display = if (args.size == 2) "fastboot flash $part ${args[1]}" else "fastboot flash $part"
+                if ((disableVerity || disableVerification) && !VbmetaPatcher.isVbmetaPartition(part)) {
+                    return FastbootCommandParseResult.Invalid(
+                        "--disable-verity / --disable-verification only apply to vbmeta* partitions, not '$part'.",
+                    )
+                }
+                val flagPrefix = VbmetaPatcher.formatFlags(disableVerity, disableVerification).let { if (it.isEmpty()) "" else "$it " }
+                val display = if (args.size == 2) "fastboot ${flagPrefix}flash $part ${args[1]}" else "fastboot ${flagPrefix}flash $part"
+                val avbNote = if (disableVerity || disableVerification) {
+                    " Will patch the AVB0 header in memory (${VbmetaPatcher.formatFlags(disableVerity, disableVerification)}) before flashing."
+                } else {
+                    ""
+                }
                 ParsedFastbootCommand(
                     wireCommand = "flash:$part",
                     displayCommand = display,
                     isDestructive = true,
-                    warning = "Flashes the selected image directly to partition '$part' outside SafetyPolicy. Make sure you are in the right mode (Fastboot vs. FastbootD for logical partitions) and that the image matches this device.",
+                    warning = "Flashes the selected image directly to partition '$part' outside SafetyPolicy.$avbNote Make sure you are in the right mode (Fastboot vs. FastbootD for logical partitions) and that the image matches this device.",
                     flashPartition = part,
+                    disableVerity = disableVerity,
+                    disableVerification = disableVerification,
                 )
             }
 

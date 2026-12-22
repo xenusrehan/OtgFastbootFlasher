@@ -48,6 +48,7 @@ import com.example.otgfastbootflasher.core.fastboot.FastbootCommandParseResult
 import com.example.otgfastbootflasher.core.fastboot.FastbootCommandParser
 import com.example.otgfastbootflasher.core.fastboot.ParsedFastbootCommand
 import com.example.otgfastbootflasher.core.fastboot.TerminalFlashGate
+import com.example.otgfastbootflasher.core.firmware.VbmetaPatcher
 import com.example.otgfastbootflasher.core.operations.OplusLockCheck
 import com.example.otgfastbootflasher.core.operations.OplusLockStatus
 
@@ -394,6 +395,10 @@ fun CommandWindowScreen(vm: AppViewModel) {
                             "File: ${pending.image.name} (${formatBytes(pending.image.sizeBytes)} / ${pending.image.sizeBytes} bytes raw)"
                         }
                         Text(sizeLine, style = MaterialTheme.typography.bodySmall)
+                        val avbFlags = VbmetaPatcher.formatFlags(pending.cmd.disableVerity, pending.cmd.disableVerification)
+                        if (avbFlags.isNotEmpty()) {
+                            Notice("AVB flags enabled: $avbFlags (header patched in memory before flashing; original file untouched).", Tone.WARN)
+                        }
                         if (pending.overrideReason != null) {
                             Notice(pending.overrideReason, Tone.BAD)
                             Row(verticalAlignment = Alignment.CenterVertically) {

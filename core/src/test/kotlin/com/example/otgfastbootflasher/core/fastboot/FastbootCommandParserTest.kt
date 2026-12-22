@@ -173,4 +173,20 @@ class FastbootCommandParserTest {
         assertTrue(FastbootCommandParser.evaluateTerminalFlash("boot_b", null, null) is TerminalFlashGate.RequiresOverride)
         assertTrue(FastbootCommandParser.evaluateTerminalFlash("persist", null, null) is TerminalFlashGate.Refused)
     }
+
+    @Test fun parsesDisableVerityAndVerificationForVbmetaFlash() {
+        val both = valid("fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img")
+        assertEquals("vbmeta", both.flashPartition)
+        assertTrue(both.disableVerity)
+        assertTrue(both.disableVerification)
+        assertEquals("fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img", both.displayCommand)
+
+        val afterFlash = valid("fastboot flash --disable-verification vbmeta_system_a")
+        assertEquals("vbmeta_system_a", afterFlash.flashPartition)
+        assertFalse(afterFlash.disableVerity)
+        assertTrue(afterFlash.disableVerification)
+
+        assertTrue(FastbootCommandParser.parse("fastboot --disable-verity flash boot boot.img") is FastbootCommandParseResult.Invalid)
+        assertTrue(FastbootCommandParser.parse("fastboot --disable-verification reboot") is FastbootCommandParseResult.Invalid)
+    }
 }
