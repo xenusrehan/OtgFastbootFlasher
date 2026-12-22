@@ -199,31 +199,66 @@ class FirmwareImporter(private val app: Application) {
         val images = ArrayList<ImageSource>()
         val texts = HashMap<String, String>()
         val scripts = LinkedHashMap<String, String>()
+        val scatterFiles = LinkedHashMap<String, String>()
+        val optionalZips = ArrayList<String>()
         val ignored = ArrayList<String>()
-        // Direct children only. Names come from the document provider and are used only as labels.
-        for (child in dir.listFiles()) {
-            if (!child.isFile) continue
-            val childName = child.name ?: continue
-            when (ZipInspector.classify(childName)) {
-                EntryKind.IMAGE -> images += UriImageSource(resolver, child.uri, childName, child.length())
-                EntryKind.ANDROID_INFO, EntryKind.OTG_MANIFEST ->
-                    if (child.length() <= 64 * 1024) {
-                        resolver.openInputStream(child.uri)?.use { texts[childName.lowercase()] = String(BoundedIo.readAtMost(it, 64 * 1024), Charsets.UTF_8) }
+        var visited = 0
+        // Bounded walk up to depth 2 (e.g. ROM/image/*.img, ROM/image/download_agent/flash.xml, ROM/optional/*.zip).
+        fun walk(current: DocumentFile, depth: Int, prefix: String?) {
+            if (visited >= MAX_DIR_FILES) return
+            for (child in current.listFiles()) {
+                if (visited >= MAX_DIR_FILES) return
+                val childName = child.name ?: continue
+                val rel = if (prefix == null) childName else "$prefix/$childName"
+                if (child.isDirectory) {
+                    if (depth < MAX_DIR_DEPTH) walk(child, depth + 1, rel)
+                    continue
+                }
+                if (!child.isFile) continue
+                visited++
+                when (ZipInspector.classify(childName)) {
+                    EntryKind.IMAGE -> images += UriImageSource(resolver, child.uri, childName, child.length())
+                    EntryKind.ANDROID_INFO, EntryKind.OTG_MANIFEST ->
+                        if (child.length() <= 64 * 1024) {
+                            resolver.openInputStream(child.uri)?.use { texts[childName.lowercase()] = String(BoundedIo.readAtMost(it, 64 * 1024), Charsets.UTF_8) }
+                        }
+                    EntryKind.MTK_XML ->
+                        if (child.length() <= MAX_MTK_XML_BYTES) {
+                            resolver.openInputStream(child.uri)?.use {
+                                scatterFiles[childName] = String(BoundedIo.readAtMost(it, MAX_MTK_XML_BYTES), Charsets.UTF_8)
+                            }
+                        }
+                    EntryKind.EXECUTABLE_OR_SCRIPT -> {
+                        ignored += childName
+                        val low = childName.lowercase()
+                        if ((low.endsWith(".bat") || low.endsWith(".cmd") || low.endsWith(".sh")) && child.length() <= 64 * 1024) {
+                            resolver.openInputStream(child.uri)?.use {
+                                scripts[childName] = String(BoundedIo.readAtMost(it, 64 * 1024), Charsets.UTF_8)
+                            }
+                        }
                     }
-                EntryKind.EXECUTABLE_OR_SCRIPT -> {
-                    ignored += childName
-                    val low = childName.lowercase()
-                    if ((low.endsWith(".bat") || low.endsWith(".cmd") || low.endsWith(".sh")) && child.length() <= 64 * 1024) {
-                        resolver.openInputStream(child.uri)?.use {
-                            scripts[childName] = String(BoundedIo.readAtMost(it, 64 * 1024), Charsets.UTF_8)
+                    EntryKind.OTHER -> {
+                        val low = childName.lowercase()
+                        if (low.endsWith(".zip") && (prefix != null || low.contains("dfe"))) {
+                            optionalZips += rel
                         }
                     }
                 }
-                EntryKind.OTHER -> Unit
             }
         }
+        walk(dir, 0, null)
         images.sortBy { it.name }
-        return FirmwareLoader.loadSources(dir.name ?: "folder", PackageKind.DIRECTORY, images, texts, ignored, progress, scripts)
+        return FirmwareLoader.loadSources(
+            label = dir.name ?: "folder",
+            kind = PackageKind.DIRECTORY,
+            sources = images,
+            textFiles = texts,
+            ignoredExecutables = ignored,
+            progress = progress,
+            scripts = scripts,
+            scatterFiles = scatterFiles,
+            optionalRecoveryZips = optionalZips.distinct(),
+        )
     }
 
     private fun describe(uri: Uri): Pair<String, Long> {
@@ -271,6 +306,9 @@ class FirmwareImporter(private val app: Application) {
 
     private companion object {
         const val FREE_SPACE_MARGIN = 64L * 1024 * 1024
+        const val MAX_MTK_XML_BYTES = 512 * 1024
+        const val MAX_DIR_DEPTH = 2
+        const val MAX_DIR_FILES = 2000
         const val BUNDLED_MY_COMPANY_SIZE = 335_872L
         const val BUNDLED_MY_COMPANY_SHA256 = "84f4ca8f46ddb044fbada968232ae3e4b723648432780630e18e0a875c4035e0"
         const val BUNDLED_MY_PRELOAD_SIZE = 2_150_400L

@@ -69,6 +69,12 @@ fun FirmwareScreen(vm: AppViewModel) {
                     }
                 }
             }
+            if (pkg.scatterFiles.isNotEmpty()) {
+                KeyValue("MTK scatter / XML", pkg.scatterFiles.keys.sorted().joinToString(", "))
+            }
+            if (pkg.optionalRecoveryZips.isNotEmpty()) {
+                KeyValue("Optional recovery ZIPs", pkg.optionalRecoveryZips.joinToString(", "))
+            }
             if (pkg.ignoredExecutables.isNotEmpty()) Text("Ignored (never executed): ${pkg.ignoredExecutables.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
         }
 

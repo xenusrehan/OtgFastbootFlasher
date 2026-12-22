@@ -9,8 +9,9 @@ import java.io.File
 class ProfileLoadResult(val profiles: List<DeviceProfile>, val errors: List<String>)
 
 /**
- * Loads device profiles from the APK's assets (bundled, reviewed; this is how the OnePlus Nord 4 is recognised with
- * nothing to import) and from the app's private `profiles/` folder (imported by the user). A profile that fails
+ * Loads device profiles from the APK's assets (bundled, reviewed — OnePlus Nord 4 and Lenovo Idea Tab Pro /
+ * Xiaoxin Pad Pro 2025 / Moto Pad 60 Pro are recognised out of the box with nothing to import) and from the app's
+ * private `profiles/` folder (imported by the user). A profile that fails
  * strict parsing is rejected as a whole and reported.
  */
 class ProfileStore(private val app: Application) {

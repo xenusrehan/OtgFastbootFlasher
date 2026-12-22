@@ -15,6 +15,9 @@ typealias LoadProgress = (String, Long, Long) -> Unit
 object FirmwareLoader {
     /** Upper bound for a single partition image (32 GiB). Images larger than max-download-size are split via AndroidSparse. */
     private const val MAX_IMAGE_BYTES = 32L shl 30
+    private const val MAX_MTK_XML_BYTES = 512 * 1024
+    private const val MAX_DIR_DEPTH = 2
+    private const val MAX_DIR_FILES = 2000
 
     fun loadImageFile(file: File, progress: LoadProgress = { _, _, _ -> }): FirmwarePackage {
         val problems = ArrayList<PackageProblem>()
@@ -30,17 +33,45 @@ object FirmwareLoader {
             problems += PackageProblem("Not a directory", blocking = true)
             return FirmwarePackage(PackageKind.DIRECTORY, dir.name, emptyList(), FirmwareCompatibility.NONE, problems, null, emptyList())
         }
-        // Direct children only; symbolic links are skipped so a directory cannot point outside itself.
-        val children = (dir.listFiles() ?: emptyArray()).filter { it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) }
-        val images = children.filter { ZipInspector.classify(it.name) == EntryKind.IMAGE }.sortedBy { it.name }.map { FileImageSource(it) }
+        // Bounded walk up to depth 2 (e.g. ROM/image/*.img, ROM/image/download_agent/flash.xml, ROM/optional/*.zip).
+        // Symbolic links are skipped at every level so a directory cannot point outside itself.
+        val files = ArrayList<Pair<File, String>>()
+        fun walk(current: File, depth: Int, parentName: String?) {
+            if (files.size >= MAX_DIR_FILES) return
+            val listed = current.listFiles() ?: return
+            for (child in listed.sortedBy { it.name }) {
+                if (files.size >= MAX_DIR_FILES) return
+                if (java.nio.file.Files.isSymbolicLink(child.toPath())) continue
+                if (child.isFile) {
+                    val rel = if (parentName == null) child.name else "$parentName/${child.name}"
+                    files += child to rel
+                } else if (child.isDirectory && depth < MAX_DIR_DEPTH) {
+                    val rel = if (parentName == null) child.name else "$parentName/${child.name}"
+                    walk(child, depth + 1, rel)
+                }
+            }
+        }
+        walk(dir, 0, null)
+
+        val images = files
+            .filter { (f, _) -> ZipInspector.classify(f.name) == EntryKind.IMAGE }
+            .sortedBy { (f, _) -> f.name }
+            .map { (f, _) -> FileImageSource(f) }
         val texts = HashMap<String, String>()
-        children.filter { ZipInspector.classify(it.name) in setOf(EntryKind.ANDROID_INFO, EntryKind.OTG_MANIFEST) && it.length() <= 64 * 1024 }
-            .forEach { texts[it.name.lowercase()] = it.readText() }
-        val ignored = children.filter { ZipInspector.classify(it.name) == EntryKind.EXECUTABLE_OR_SCRIPT }.map { it.name }
-        val scripts = children
-            .filter { ZipInspector.classify(it.name) == EntryKind.EXECUTABLE_OR_SCRIPT && it.length() <= 64 * 1024 && isTextScriptName(it.name) }
-            .associate { it.name to it.readText() }
-        return loadSources(dir.name, PackageKind.DIRECTORY, images, texts, ignored, progress, scripts)
+        files.filter { (f, _) -> ZipInspector.classify(f.name) in setOf(EntryKind.ANDROID_INFO, EntryKind.OTG_MANIFEST) && f.length() <= 64 * 1024 }
+            .forEach { (f, _) -> texts[f.name.lowercase()] = f.readText() }
+        val ignored = files.filter { (f, _) -> ZipInspector.classify(f.name) == EntryKind.EXECUTABLE_OR_SCRIPT }.map { (f, _) -> f.name }
+        val scripts = LinkedHashMap<String, String>()
+        files.filter { (f, _) -> ZipInspector.classify(f.name) == EntryKind.EXECUTABLE_OR_SCRIPT && f.length() <= 64 * 1024 && isTextScriptName(f.name) }
+            .forEach { (f, _) -> scripts[f.name] = f.readText() }
+        val scatterFiles = LinkedHashMap<String, String>()
+        files.filter { (f, _) -> ZipInspector.classify(f.name) == EntryKind.MTK_XML && f.length() <= MAX_MTK_XML_BYTES }
+            .forEach { (f, _) -> scatterFiles[f.name] = f.readText() }
+        val optionalZips = files
+            .filter { (f, rel) -> f.name.lowercase().endsWith(".zip") && (rel.contains('/') || f.name.lowercase().contains("dfe")) }
+            .map { (_, rel) -> rel }
+            .distinct()
+        return loadSources(dir.name, PackageKind.DIRECTORY, images, texts, ignored, progress, scripts, scatterFiles, optionalZips)
     }
 
     /**
@@ -103,6 +134,8 @@ object FirmwareLoader {
         ignoredExecutables: List<String> = emptyList(),
         progress: LoadProgress = { _, _, _ -> },
         scripts: Map<String, String> = emptyMap(),
+        scatterFiles: Map<String, String> = emptyMap(),
+        optionalRecoveryZips: List<String> = emptyList(),
     ): FirmwarePackage {
         val problems = ArrayList<PackageProblem>()
         val compat = parseCompatibility(textFiles, problems)
@@ -113,7 +146,18 @@ object FirmwareLoader {
         val images = sources.map { hashImage(it, compat.imageHashes[it.name], compat.imagePartitions[it.name], problems, progress) }
         if (images.isEmpty()) problems += PackageProblem("No .img files found", blocking = true)
         val packageHash = if (kind == PackageKind.SINGLE_IMAGE) images.singleOrNull()?.sha256 else null
-        return FirmwarePackage(kind, label, images, compat, problems, packageHash, ignoredExecutables, scripts = scripts)
+        return FirmwarePackage(
+            kind = kind,
+            label = label,
+            images = images,
+            compatibility = compat,
+            problems = problems,
+            packageSha256 = packageHash,
+            ignoredExecutables = ignoredExecutables,
+            scripts = scripts,
+            scatterFiles = scatterFiles,
+            optionalRecoveryZips = optionalRecoveryZips,
+        )
     }
 
     fun loadZip(file: File, progress: LoadProgress = { _, _, _ -> }): FirmwarePackage {
@@ -164,7 +208,31 @@ object FirmwareLoader {
             .forEach { e ->
                 ZipInspector.readSmallText(file, e, 64 * 1024)?.let { scripts[e.name.substringAfterLast('/')] = it }
             }
-        return FirmwarePackage(PackageKind.ZIP, file.name, images, compat, problems, pkgHash, ignored, scripts = scripts)
+        val scatterFiles = LinkedHashMap<String, String>()
+        inspection.entries
+            .filter { it.kind == EntryKind.MTK_XML }
+            .forEach { e ->
+                ZipInspector.readSmallText(file, e, MAX_MTK_XML_BYTES)?.let { scatterFiles[e.name.substringAfterLast('/')] = it }
+            }
+        val optionalZips = inspection.entries
+            .filter { e ->
+                val low = e.name.lowercase()
+                low.endsWith(".zip") && (low.contains("optional/") || low.contains("dfe"))
+            }
+            .map { it.name }
+            .distinct()
+        return FirmwarePackage(
+            kind = PackageKind.ZIP,
+            label = file.name,
+            images = images,
+            compatibility = compat,
+            problems = problems,
+            packageSha256 = pkgHash,
+            ignoredExecutables = ignored,
+            scripts = scripts,
+            scatterFiles = scatterFiles,
+            optionalRecoveryZips = optionalZips,
+        )
     }
 
     // ------------------------------------------------------------------ helpers

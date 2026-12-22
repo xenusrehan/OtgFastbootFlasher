@@ -116,7 +116,7 @@ fun SettingsScreen(vm: AppViewModel) {
         SectionCard("About") {
             KeyValue("Application id", context.packageName)
             KeyValue("Version", "${BuildConfig.VERSION_NAME} (CPH2661 restore & terminal hardware-tested)")
-            Text("See THIRD_PARTY_NOTICES.md and KNOWN_LIMITATIONS.md in the source project. The bundled OnePlus Nord 4 profile is hardware-verified on CPH2661 (CPH2663 is untested on physical hardware); other phones need a profile you import.", style = MaterialTheme.typography.bodySmall)
+            Text("See THIRD_PARTY_NOTICES.md and KNOWN_LIMITATIONS.md in the source project. Built-in verified profiles are included for OnePlus Nord 4 (CPH2661/CPH2663) and Lenovo Idea Tab Pro / Xiaoxin Pad Pro 2025 / Moto Pad 60 Pro (TB373FU/TB375FC/XT2571-1); other devices can use an imported profile.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

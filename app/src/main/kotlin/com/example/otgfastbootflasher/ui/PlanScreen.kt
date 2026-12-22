@@ -53,7 +53,7 @@ import com.example.otgfastbootflasher.core.operations.RestorePhase
 import com.example.otgfastbootflasher.core.safety.SafetyDecision
 
 @Composable
-fun PlanScreen(vm: AppViewModel, onOpenConsole: () -> Unit) {
+fun PlanScreen(vm: AppViewModel, onOpenConsole: () -> Unit, onOpenSideload: () -> Unit = {}) {
     var showRunDialog by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -82,7 +82,7 @@ fun PlanScreen(vm: AppViewModel, onOpenConsole: () -> Unit) {
             when (kind) {
                 PlanKind.FLASH -> FlashEditor(vm)
                 PlanKind.RESTORE -> RestoreEditor(vm)
-                PlanKind.PORT_ROM -> PortRomEditor(vm)
+                PlanKind.PORT_ROM -> PortRomEditor(vm, onOpenSideload)
                 PlanKind.ERASE -> SectionCard("Erase a partition") {
                     Text("Disabled unless the device profile lists the partition on its erase allowlist. Critical partitions (boot chain, user data, calibration) need an explicit permit in the profile.", style = MaterialTheme.typography.bodySmall)
                     val allowed = vm.selectedProfile?.eraseAllowlist?.sorted().orEmpty()
@@ -201,7 +201,7 @@ fun PlanScreen(vm: AppViewModel, onOpenConsole: () -> Unit) {
 private fun kindLabel(k: PlanKind) = when (k) {
     PlanKind.FLASH -> "Flash"
     PlanKind.RESTORE -> "Stock Restore"
-    PlanKind.PORT_ROM -> "Port ROM"
+    PlanKind.PORT_ROM -> "Port / Scatter ROM"
     PlanKind.ERASE -> "Erase"
     PlanKind.WIPE -> "Delete data"
     PlanKind.UNLOCK -> "Unlock"
@@ -501,40 +501,63 @@ private fun confirmationsReady(vm: AppViewModel, plan: OperationPlan): Boolean {
 }
 
 @Composable
-private fun PortRomEditor(vm: AppViewModel) {
+private fun PortRomEditor(vm: AppViewModel, onOpenSideload: () -> Unit) {
     val pkg = vm.firmware
     if (pkg == null) {
-        SectionCard("Port ROM flash (super.img / script)") {
-            Text("Load a Port ROM ZIP or extracted folder on the Firmware tab first.")
+        SectionCard("Port / MTK Scatter ROM flash (super.img / script / scatter.xml)") {
+            Text("Load a Port ROM ZIP, SP Flash Tool v6 ROM folder (with image/ + scatter.xml), or extracted folder on the Firmware tab first.")
             Text(
-                "Tip: The app accepts Port ROM ZIPs directly (needs ~archive size in free storage for cache) OR an extracted folder via Import Folder (uses zero extra cache).",
+                "Tip: Selecting an extracted folder via Select Folder uses zero extra cache and automatically scans image/ and download_agent/ for scatter.xml and flash.xml.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
         return
     }
     val bundle = vm.currentPortRomBundle() ?: return
-    SectionCard("Port ROM flash (Bootloader mode)") {
+    SectionCard("Port / Scatter ROM flash (Bootloader mode)") {
         Notice(
-            "Never lock the bootloader on a Port ROM — locking on a modified/ported ROM will brick the phone.",
+            "Never lock the bootloader on a Port or custom ROM — locking on a modified ROM will brick the device.",
             Tone.BAD,
         )
         Notice(
-            "Flashing super.img replaces the entire 'super' partition (including my_company/my_preload). Note: >4 GiB monolithic super.img flashing has not been hardware-tested yet.",
+            "Flashing super.img replaces the entire 'super' partition. Dangerous boot-chain and factory partitions (preloader, nvram, proinfo, efuse, lk, tee, pgpt) are automatically blocked from scatter files.",
             Tone.WARN,
         )
-        if (bundle.scriptName != null) {
-            Notice(
+        when {
+            vm.portSuperOnly -> Notice(
+                "Quick ROM switch mode: flashing only super.img (ideal when switching decrypted ROMs before Wipe Data and optional Recovery DFE sideload).",
+                Tone.OK,
+            )
+            bundle.scriptName != null -> Notice(
                 "Parsed flash script '${bundle.scriptName}' safely (read-only — never executed). Every step still runs through SafetyPolicy.",
                 Tone.OK,
             )
-        } else {
-            Notice(
-                "No .bat/.sh flash script detected; using standard Bootloader Port ROM order (vbmeta* -> super -> init_boot/boot).",
+            bundle.scatterName != null -> {
+                val meta = listOfNotNull(bundle.scatterPlatform, bundle.scatterProject, bundle.scatterStorage).joinToString(" / ")
+                val suffix = if (meta.isEmpty()) "" else " ($meta)"
+                Notice(
+                    "Parsed MediaTek scatter '${bundle.scatterName}'$suffix safely (read-only, Fastboot mode — no da.auth or SPFT binary needed). Factory and boot-chain partitions were filtered out.",
+                    Tone.OK,
+                )
+            }
+            else -> Notice(
+                "No flash script or MTK scatter detected; using standard Bootloader Port ROM order (vbmeta* -> super -> dtbo/boot/init_boot/vendor_boot).",
                 Tone.NEUTRAL,
             )
         }
-        if (bundle.hasRootVariantChoice) {
+        if (bundle.hasSuperImage) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Switch(checked = vm.portSuperOnly, onCheckedChange = { vm.portSuperOnly = it; vm.clearConfirmations() })
+                Text("Quick ROM switch (flash super.img only)")
+            }
+        }
+        if (!vm.portSuperOnly && bundle.hasVbmetaInPlan) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Switch(checked = vm.portDisableAvbOnVbmeta, onCheckedChange = { vm.portDisableAvbOnVbmeta = it; vm.clearConfirmations() })
+                Text("Patch vbmeta* with --disable-verity --disable-verification")
+            }
+        }
+        if (!vm.portSuperOnly && bundle.hasRootVariantChoice) {
             Text("Installation variant (init_boot):", style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FilterChip(
@@ -550,9 +573,9 @@ private fun PortRomEditor(vm: AppViewModel) {
             }
         }
         val curSlot = vm.snapshot?.currentSlot?.trim()?.lowercase()?.removePrefix("_")
-        if (bundle.targetSlot != null && curSlot != null && curSlot != bundle.targetSlot) {
+        if (!vm.portSuperOnly && bundle.targetSlot != null && curSlot != null && curSlot != bundle.targetSlot) {
             Notice(
-                "Script targets slot '${bundle.targetSlot}', but the phone is currently on slot '$curSlot'. Switch active slot to '${bundle.targetSlot}' first (via the Slot tab) before flashing.",
+                "Plan targets slot '${bundle.targetSlot}', but the device is currently on slot '$curSlot'. Switch active slot to '${bundle.targetSlot}' first (via the Slot tab) before flashing.",
                 Tone.WARN,
             )
             OutlinedButton(onClick = { vm.slotInput = bundle.targetSlot.orEmpty(); vm.selectPlanKind(PlanKind.SLOT) }) {
@@ -561,19 +584,39 @@ private fun PortRomEditor(vm: AppViewModel) {
         }
         if (bundle.requestsWipe) {
             Notice(
-                "Clean install required: leave auto-reboot OFF so you can tap 'Delete all data' right after flashing finishes.",
+                "Clean install / ROM switch: leave auto-reboot OFF so you can wipe data or reboot into Recovery afterwards.",
                 Tone.NEUTRAL,
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Switch(checked = vm.portRebootAfter, onCheckedChange = { vm.portRebootAfter = it; vm.clearConfirmations() })
-            Text("Reboot automatically after flashing (leave off to wipe data first)")
+            Text("Reboot automatically after flashing (leave off to wipe data or boot Recovery first)")
+        }
+        if (bundle.optionalRecoveryZips.isNotEmpty() || bundle.scatterName != null) {
+            val dfeInfo = if (bundle.optionalRecoveryZips.isNotEmpty()) {
+                "Optional recovery ZIP(s) found: ${bundle.optionalRecoveryZips.joinToString(", ")}. "
+            } else {
+                ""
+            }
+            Text(
+                "${dfeInfo}After flashing (and wiping data if switching ROMs), you can reboot to Recovery (e.g. OrangeFox) and sideload a DFE ZIP from the Recovery / Sideload tab.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedButton(
+                    onClick = { vm.fastbootRebootTo(RebootTarget.RECOVERY) },
+                    enabled = vm.linkKind == LinkKind.FASTBOOT && !vm.running,
+                ) { Text("Reboot to Recovery") }
+                OutlinedButton(onClick = onOpenSideload, enabled = !vm.running) {
+                    Text("Open Recovery / Sideload")
+                }
+            }
         }
         if (bundle.blockingProblems.isNotEmpty()) {
             bundle.blockingProblems.forEach { Notice(it, Tone.BAD) }
         }
         if (bundle.skippedNotes.isNotEmpty()) {
-            Text("Skipped / filtered from script:", style = MaterialTheme.typography.labelLarge)
+            Text("Skipped / filtered from script or scatter:", style = MaterialTheme.typography.labelLarge)
             bundle.skippedNotes.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
         }
         if (bundle.plan.steps.isNotEmpty()) {

@@ -188,7 +188,7 @@ private fun Content(vm: AppViewModel, screen: Screen, go: (Screen) -> Unit) {
                 Screen.CONNECT -> ConnectScreen(vm)
                 Screen.DEVICE -> DeviceScreen(vm)
                 Screen.FIRMWARE -> FirmwareScreen(vm)
-                Screen.PLAN -> PlanScreen(vm) { go(Screen.CONSOLE) }
+                Screen.PLAN -> PlanScreen(vm, onOpenConsole = { go(Screen.CONSOLE) }, onOpenSideload = { go(Screen.SIDELOAD) })
                 Screen.SIDELOAD -> SideloadScreen(vm) { go(Screen.CONSOLE) }
                 Screen.CONSOLE -> ConsoleScreen(vm) { go(Screen.PLAN) }
                 Screen.TERMINAL -> CommandWindowScreen(vm)

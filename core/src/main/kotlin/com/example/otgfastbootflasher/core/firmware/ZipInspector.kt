@@ -6,7 +6,7 @@ import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
 
-enum class EntryKind { IMAGE, ANDROID_INFO, OTG_MANIFEST, EXECUTABLE_OR_SCRIPT, OTHER }
+enum class EntryKind { IMAGE, ANDROID_INFO, OTG_MANIFEST, MTK_XML, EXECUTABLE_OR_SCRIPT, OTHER }
 
 data class ZipEntryInfo(val name: String, val size: Long, val compressedSize: Long, val crc: Long, val kind: EntryKind)
 
@@ -53,6 +53,7 @@ object ZipInspector {
         return when {
             base == "android-info.txt" -> EntryKind.ANDROID_INFO
             base == "otg-manifest.txt" -> EntryKind.OTG_MANIFEST
+            MtkScatterParser.isMtkXmlFileName(base) -> EntryKind.MTK_XML
             ext == "img" -> EntryKind.IMAGE
             ext in EXEC_EXT -> EntryKind.EXECUTABLE_OR_SCRIPT
             else -> EntryKind.OTHER

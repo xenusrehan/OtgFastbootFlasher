@@ -33,6 +33,10 @@ data class FirmwarePackage(
     val logicalPartitions: Set<String> = emptySet(),
     /** Read-only text of `.bat` / `.sh` scripts found in the package (parsed safely, never executed). */
     val scripts: Map<String, String> = emptyMap(),
+    /** Read-only text of MediaTek SP Flash Tool v6 `flash.xml` and `*scatter*.xml` manifests found in the package. */
+    val scatterFiles: Map<String, String> = emptyMap(),
+    /** Names of optional recovery-flashable ZIPs (such as DFE ZIPs in `optional/`) detected alongside the ROM. */
+    val optionalRecoveryZips: List<String> = emptyList(),
 ) {
     val hasBlockingProblems: Boolean get() = problems.any { it.blocking }
     fun image(name: String): FirmwareImage? = images.firstOrNull { it.name == name }

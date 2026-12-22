@@ -411,6 +411,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var includeBundledOplusImages by mutableStateOf(false); private set
     var portUseRootInitBoot by mutableStateOf(false)
     var portRebootAfter by mutableStateOf(false)
+    var portSuperOnly by mutableStateOf(false)
+    var portDisableAvbOnVbmeta by mutableStateOf(false)
     private val bundledOplusImages: List<FirmwareImage> by lazy { importer.loadBundledOplusImages() }
     var restorePhase2RebootTarget by mutableStateOf(RebootTarget.RECOVERY)
     var erasePartition by mutableStateOf("")
@@ -1542,6 +1544,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             planKind = PlanKind.PORT_ROM
             portUseRootInitBoot = false
             portRebootAfter = false
+            portSuperOnly = false
+            portDisableAvbOnVbmeta = false
         } else if (pkg.logicalPartitions.isNotEmpty() || pkg.images.size > 4) {
             planKind = PlanKind.RESTORE
             restorePhase = if (snapshot?.mode == DeviceMode.FASTBOOTD) RestorePhase.FASTBOOTD_LOGICAL else RestorePhase.BOOTLOADER_PHYSICAL
@@ -1612,6 +1616,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             currentSlot = snapshot?.currentSlot,
             useRootedInitBoot = portUseRootInitBoot,
             rebootAfter = portRebootAfter,
+            superOnly = portSuperOnly,
+            disableAvbOnVbmeta = portDisableAvbOnVbmeta,
         )
     }
 
