@@ -1,289 +1,597 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OTG Fastboot Flasher — PC-Free Android USB OTG Fastboot &amp; ADB Flasher</title>
-  <meta name="description" content="OTG Fastboot Flasher is an open-source (GPL-3.0) Android app for flashing Stock OxygenOS ROMs, Port ROMs, Recovery Sideload ZIPs, and running Fastboot/ADB commands over USB OTG without a PC." />
-  <meta name="keywords" content="OTG Fastboot Flasher, Android Fastboot OTG, FastbootD Android app, PC-free ROM flasher, OnePlus Nord 4 CPH2661, ADB sideload OTG, ADB debloater, open source" />
-  <link rel="canonical" href="https://xenusrehan.github.io/OtgFastbootFlasher/" />
-
-  <!-- Open Graph / Social Preview -->
-  <meta property="og:type" content="website" />
-  <meta property="og:title" content="OTG Fastboot Flasher — PC-Free Android USB OTG Flasher" />
-  <meta property="og:description" content="Flash Stock ROMs, Port ROMs, and Recovery Sideload ZIPs, or run Fastboot &amp; ADB commands from one Android device to another over USB OTG. Open-source under GPL-3.0." />
-  <meta property="og:url" content="https://xenusrehan.github.io/OtgFastbootFlasher/" />
-
-  <!-- Structured Data for Google Search -->
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    "name": "OTG Fastboot Flasher",
-    "operatingSystem": "Android 8.0+",
-    "applicationCategory": "UtilitiesApplication",
-    "license": "https://github.com/xenusrehan/OtgFastbootFlasher/blob/main/LICENSE",
-    "url": "https://xenusrehan.github.io/OtgFastbootFlasher/",
-    "downloadUrl": "https://github.com/xenusrehan/OtgFastbootFlasher/releases/latest",
-    "codeRepository": "https://github.com/xenusrehan/OtgFastbootFlasher",
-    "author": {
-      "@type": "Person",
-      "name": "Md Rehan Fazal"
-    },
-    "offers": {
-      "@type": "Offer",
-      "price": "0",
-      "priceCurrency": "USD"
-    }
-  }
-  </script>
-
-  <style>
-    :root {
-      --bg: #0b1220;
-      --surface: #111a2b;
-      --card: #1b2638;
-      --border: #2a3954;
-      --text: #e5eaf3;
-      --muted: #9fb0c7;
-      --primary: #2563eb;
-      --primary-hover: #1d4ed8;
-      --cyan: #06b6d4;
-      --emerald: #10b981;
-      --amber: #f59e0b;
-    }
-
-    @media (prefers-color-scheme: light) {
-      :root {
-        --bg: #f8fafc;
-        --surface: #ffffff;
-        --card: #eef2f7;
-        --border: #d8e1ee;
-        --text: #0f172a;
-        --muted: #475569;
-        --primary: #1f3a8a;
-        --primary-hover: #172e6e;
-        --cyan: #0e7490;
-        --emerald: #059669;
-        --amber: #b45309;
-      }
-    }
-
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.6;
-      padding: 24px 16px 64px;
-    }
-
-    .container {
-      max-width: 920px;
-      margin: 0 auto;
-    }
-
-    header {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 20px;
-      padding: 36px 28px;
-      margin-bottom: 24px;
-    }
-
-    .badge-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 16px;
-    }
-
-    .badge {
-      font-size: 0.8rem;
-      font-weight: 600;
-      padding: 4px 12px;
-      border-radius: 999px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      color: var(--cyan);
-    }
-
-    h1 {
-      font-size: clamp(1.8rem, 4vw, 2.5rem);
-      line-height: 1.2;
-      margin-bottom: 12px;
-      letter-spacing: -0.02em;
-    }
-
-    .subtitle {
-      color: var(--muted);
-      font-size: 1.05rem;
-      max-width: 700px;
-      margin-bottom: 24px;
-    }
-
-    .cta-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 12px;
-    }
-
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      padding: 12px 20px;
-      border-radius: 12px;
-      font-weight: 600;
-      text-decoration: none;
-      font-size: 0.95rem;
-      transition: transform 0.12s ease, opacity 0.15s ease;
-    }
-
-    .btn:hover { transform: translateY(-1px); }
-
-    .btn-primary {
-      background: var(--primary);
-      color: #ffffff;
-    }
-
-    .btn-primary:hover { background: var(--primary-hover); }
-
-    .btn-secondary {
-      background: var(--card);
-      color: var(--text);
-      border: 1px solid var(--border);
-    }
-
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 16px;
-      margin-bottom: 24px;
-    }
-
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 20px;
-    }
-
-    .card h2 {
-      font-size: 1.08rem;
-      margin-bottom: 8px;
-    }
-
-    .card p {
-      color: var(--muted);
-      font-size: 0.93rem;
-    }
-
-    .notice {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-left: 4px solid var(--amber);
-      border-radius: 12px;
-      padding: 18px 20px;
-      margin-bottom: 24px;
-    }
-
-    .notice strong { color: var(--amber); }
-
-    .notice p {
-      color: var(--muted);
-      font-size: 0.93rem;
-      margin-top: 6px;
-    }
-
-    footer {
-      text-align: center;
-      color: var(--muted);
-      font-size: 0.88rem;
-      padding-top: 16px;
-      border-top: 1px solid var(--border);
-    }
-
-    footer a {
-      color: var(--cyan);
-      text-decoration: none;
-    }
-
-    footer a:hover { text-decoration: underline; }
-  </style>
-  <meta name="google-site-verification" content="hBzfEc7TAlaNP1hzeEaYbWOukP-jJSGbn3LckgBxPHU" />
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mathematics Question Paper</title>
+    <style>
+        @media print {
+            body { margin: 0.5in; }
+            .page-break { page-break-before: always; }
+        }
+        
+        body {
+            font-family: 'Times New Roman', serif;
+            line-height: 1.4;
+            margin: 20px;
+            color: #000;
+        }
+        
+        .header {
+            text-align: center;
+            border-bottom: 2px solid #000;
+            padding-bottom: 10px;
+            margin-bottom: 20px;
+        }
+        
+        .header h1 {
+            margin: 0;
+            font-size: 24px;
+            font-weight: bold;
+        }
+        
+        .header h2 {
+            margin: 5px 0;
+            font-size: 18px;
+            font-weight: normal;
+        }
+        
+        .instructions {
+            background-color: #f5f5f5;
+            padding: 15px;
+            margin-bottom: 20px;
+            border: 1px solid #ccc;
+        }
+        
+        .instructions h3 {
+            margin-top: 0;
+            font-size: 16px;
+            text-decoration: underline;
+        }
+        
+        .question {
+            margin-bottom: 20px;
+            padding: 10px 0;
+        }
+        
+        .question-number {
+            font-weight: bold;
+            font-size: 14px;
+        }
+        
+        .question-text {
+            margin: 8px 0;
+            font-size: 14px;
+        }
+        
+        .options {
+            margin-left: 20px;
+            margin-top: 8px;
+        }
+        
+        .option {
+            margin: 5px 0;
+            font-size: 13px;
+        }
+        
+        .hindi {
+            font-style: italic;
+            color: #333;
+        }
+        
+        .answer-box {
+            float: right;
+            border: 1px solid #000;
+            width: 30px;
+            height: 20px;
+            margin-right: 20px;
+        }
+        
+        .student-info {
+            margin-bottom: 30px;
+            border: 1px solid #000;
+            padding: 15px;
+        }
+        
+        .info-row {
+            margin: 8px 0;
+            display: flex;
+            justify-content: space-between;
+        }
+        
+        .underline {
+            border-bottom: 1px solid #000;
+            min-width: 200px;
+            display: inline-block;
+        }
+    </style>
 </head>
 <body>
-  <main class="container">
-    <header>
-      <div class="badge-row">
-        <span class="badge">Android 8.0+ (USB OTG)</span>
-        <span class="badge">Open Source · GPL-3.0</span>
-        <span class="badge">No PC · No Root on Host</span>
-        <span class="badge">Material You</span>
-      </div>
-      <h1>OTG Fastboot Flasher</h1>
-      <p class="subtitle">
-        Flash Stock ROMs, Port ROMs, and Recovery Sideload ZIPs, or run direct Fastboot &amp; ADB commands from one
-        Android phone or tablet to another over a USB OTG cable — with built-in safety policies, identity verification,
-        and on-demand <code>payload.bin</code> streaming.
-      </p>
-      <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/xenusrehan/OtgFastbootFlasher/releases/latest">Download Latest APK</a>
-        <a class="btn btn-secondary" href="https://github.com/xenusrehan/OtgFastbootFlasher">View Source on GitHub</a>
-        <a class="btn btn-secondary" href="https://t.me/otgfastbootflasher">Join Telegram Group</a>
-      </div>
-    </header>
+    <div class="header">
+        <h1>MATHEMATICS QUESTION PAPER</h1>
+        <h2>गणित प्रश्न पत्र</h2>
+        <p><strong>Time: 1 Hour / समय: 1 घंटे &nbsp;&nbsp;&nbsp;&nbsp; Maximum Marks  120 / पूर्णांक: 120</strong></p>
+    </div>
 
-    <section class="grid" aria-label="Key features">
-      <article class="card">
-        <h2>Two-Phase Stock ROM Restore</h2>
-        <p>Streams partitions on demand from OTA <code>payload.bin</code> ZIPs and flashes Bootloader + FastbootD logical partitions with buffered 64 MiB sparse chunking and pause/resume.</p>
-      </article>
-      <article class="card">
-        <h2>Port ROM Mode</h2>
-        <p>Inspects monolithic <code>super.img</code> packages and read-only <code>.bat</code>/<code>.sh</code> flash scripts statically without executing shell code, with Stock vs. Rooted <code>init_boot</code> choice.</p>
-      </article>
-      <article class="card">
-        <h2>Recovery / ADB Sideload</h2>
-        <p>Dedicated <code>sideload-host</code> workflow for custom ROM ZIPs with strict device identity verification and package gating.</p>
-      </article>
-      <article class="card">
-        <h2>ADB &amp; Fastboot Terminal</h2>
-        <p>Opt-in direct command line supporting Fastboot, FastbootD, ADB shell, and gated single-image <code>fastboot flash</code> with live transfer progress and cancel.</p>
-      </article>
-      <article class="card">
-        <h2>ADB Universal Debloater</h2>
-        <p>Browse installed packages with risk tiers and uninstall, disable, or restore bloatware for user 0 without modifying <code>/system</code>.</p>
-      </article>
-      <article class="card">
-        <h2>In-App Updates</h2>
-        <p>Checks GitHub Releases directly, compares the download with the SHA-256 published in the release notes, installs via Android's package installer, and deletes the cached APK automatically after install.</p>
-      </article>
-    </section>
+    <div class="student-info">
+        <div class="info-row">
+            <span>Name / नाम: <span class="underline">&nbsp;</span></span>
+            <span>Roll No. / रोल नं.: <span class="underline">&nbsp;</span></span>
+        </div>
+        <div class="info-row">
+            <span>Class / कक्षा: <span class="underline">&nbsp;</span></span>
+            <span>Date / दिनांक: <span class="underline">&nbsp;</span></span>
+        </div>
+    </div>
 
-    <section class="notice" aria-label="Hardware verification and safety">
-      <strong>Safety &amp; Hardware Status</strong>
-      <p>
-        Verified end-to-end on physical OnePlus Nord 4 (<code>CPH2661</code>) hardware (ADB sideload, full two-phase
-        stock OxygenOS restore, FastbootD wipe, bootloader relocking, ADB debloater, and in-app updates). That is one
-        phone model, tested by one person. Port ROM mode, flashing images larger than 4 GiB, the built-in
-        <code>my_company</code>/<code>my_preload</code> images and every other phone are not hardware-verified. Flashing the
-        wrong firmware can brick a device — always review
-        <a href="https://github.com/xenusrehan/OtgFastbootFlasher/blob/main/KNOWN_LIMITATIONS.md" style="color: var(--cyan);">KNOWN_LIMITATIONS.md</a>
-        before flashing.
-      </p>
-    </section>
+    <div class="instructions">
+        <h3>Instructions / निर्देश:</h3>
+        <ol>
+            <li>All questions are compulsory / सभी प्रश्न अनिवार्य हैं</li>
+            <li>Each question carries 4 marks / प्रत्येक प्रश्न 4 अंक का है</li>
+            <li>Choose the correct option (a, b, c, or d) / सही विकल्प (a, b, c, या d) चुनें</li>
+            <li>Mark your answer in the box provided / दिए गए बॉक्स में अपना उत्तर अंकित करें</li>
+        </ol>
+    </div>
 
-    <footer>
-      <p>
-        Copyright &copy; 2026 Md Rehan Fazal (xenusrehan) &middot; Licensed under
-        <a href="https://github.com/xenusrehan/OtgFastbootFlasher/blob/main/LICENSE">GNU GPL-3.0</a> &middot;
-        <a href="https://github.com/xenusrehan/OtgFastbootFlasher">GitHub</a> &middot;
-        <a href="https://t.me/otgfastbootflasher">Telegram</a>
-      </p>
-    </footer>
-  </main>
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q1.</div>
+        <div class="question-text">
+            Simplify: 4789 × 9999<br>
+            <span class="hindi">सरल करें: 4789 × 9999</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 47894211</div>
+            <div class="option">b) 47885211</div>
+            <div class="option">c) 47885011</div>
+            <div class="option">d) 47894011</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q2.</div>
+        <div class="question-text">
+            Evaluate: 745 × 134 + 745 × 866<br>
+            <span class="hindi">मान निकालें: 745 × 134 + 745 × 866</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 745000</div>
+            <div class="option">b) 755000</div>
+            <div class="option">c) 735000</div>
+            <div class="option">d) 765000</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q3.</div>
+        <div class="question-text">
+            Simplify: 1205 × 1205<br>
+            <span class="hindi">सरल करें: 1205 × 1205</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 1452025</div>
+            <div class="option">b) 1452225</div>
+            <div class="option">c) 1450025</div>
+            <div class="option">d) 1452525</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q4.</div>
+        <div class="question-text">
+            Simplify: 1597 × 1597<br>
+            <span class="hindi">सरल करें: 1597 × 1597</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 2550409</div>
+            <div class="option">b) 2551409</div>
+            <div class="option">c) 2550509</div>
+            <div class="option">d) 2551509</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q5.</div>
+        <div class="question-text">
+            Evaluate: 325 × 325 + 175 × 175<br>
+            <span class="hindi">मान निकालें: 325 × 325 + 175 × 175</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 135000</div>
+            <div class="option">b) 136250</div>
+            <div class="option">c) 137500</div>
+            <div class="option">d) 135625</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q6.</div>
+        <div class="question-text">
+            Evaluate: 684 × 684 - 316 × 316<br>
+            <span class="hindi">मान निकालें: 684 × 684 - 316 × 316</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 367200</div>
+            <div class="option">b) 368000</div>
+            <div class="option">c) 367800</div>
+            <div class="option">d) 368200</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q7.</div>
+        <div class="question-text">
+            Simplify: (289 × 289 + 153 × 153 + 2 × 289 × 153)<br>
+            <span class="hindi">सरल करें: (289 × 289 + 153 × 153 + 2 × 289 × 153)</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 195264</div>
+            <div class="option">b) 195364</div>
+            <div class="option">c) 195464</div>
+            <div class="option">d) 195164</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q8.</div>
+        <div class="question-text">
+            Simplify: (94 × 94 + 73 × 73 - 2 × 94 × 73)<br>
+            <span class="hindi">सरल करें: (94 × 94 + 73 × 73 - 2 × 94 × 73)</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 441</div>
+            <div class="option">b) 421</div>
+            <div class="option">c) 461</div>
+            <div class="option">d) 481</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q9.</div>
+        <div class="question-text">
+            Simplify: (567³ + 233³)/(567² - 567×233 + 233²)<br>
+            <span class="hindi">सरल करें: (567³ + 233³)/(567² - 567×233 + 233²)</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 800</div>
+            <div class="option">b) 834</div>
+            <div class="option">c) 900</div>
+            <div class="option">d) 934</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q10.</div>
+        <div class="question-text">
+            Simplify: (456³ - 144³)/(456² + 456×144 + 144²)<br>
+            <span class="hindi">सरल करें: (456³ - 144³)/(456² + 456×144 + 144²)</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 312</div>
+            <div class="option">b) 300</div>
+            <div class="option">c) 324</div>
+            <div class="option">d) 336</div>
+        </div>
+    </div>
+
+    <div class="page-break"></div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q11.</div>
+        <div class="question-text">
+            Simplify: (725 + 634)² - (725 - 634)²<br>
+            <span class="hindi">सरल करें: (725 + 634)² - (725 - 634)²</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 1838600</div>
+            <div class="option">b) 1848600</div>
+            <div class="option">c) 1828600</div>
+            <div class="option">d) 1858600</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q12.</div>
+        <div class="question-text">
+            Which of the following are prime numbers?<br>
+            <span class="hindi">निम्नलिखित में से कौन सी अभाज्य संख्याएँ हैं?</span><br>
+            173, 289, 367, 421
+        </div>
+        <div class="options">
+            <div class="option">a) 173 and 367</div>
+            <div class="option">b) 173, 367 and 421</div>
+            <div class="option">c) Only 173</div>
+            <div class="option">d) 367 and 421</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q13.</div>
+        <div class="question-text">
+            Which digits should come in place of * and $ if the number 84*7$ is divisible by both 8 and 5?<br>
+            <span class="hindi">यदि संख्या 84*7$ संख्या 8 और 5 दोनों से विभाज्य है तो * और $ के स्थान पर कौन से अंक आने चाहिए?</span>
+        </div>
+        <div class="options">
+            <div class="option">a) * = 2, $ = 0</div>
+            <div class="option">b) * = 6, $ = 0</div>
+            <div class="option">c) * = 4, $ = 0</div>
+            <div class="option">d) * = 8, $ = 0</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q14.</div>
+        <div class="question-text">
+            Show that 6543218 is divisible by 11<br>
+            <span class="hindi">दिखाएं कि 6543218 संख्या 11 से विभाज्य है</span>
+        </div>
+        <div class="options">
+            <div class="option">a) (6 + 4 + 2 + 8) - (5 + 3 + 1) = 11</div>
+            <div class="option">b) (6 + 4 + 2 + 8) - (5 + 3 + 1) = 12</div>
+            <div class="option">c) (6 + 4 + 2 + 8) - (5 + 3 + 1) = 10</div>
+            <div class="option">d) (6 + 4 + 2 + 8) - (5 + 3 + 1) = 9</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q15.</div>
+        <div class="question-text">
+            Is 7865432 divisible by 24?<br>
+            <span class="hindi">क्या 7865432 संख्या 24 से विभाज्य है?</span>
+        </div>
+        <div class="options">
+            <div class="option">a) Yes, divisible by 24</div>
+            <div class="option">b) No, not divisible by 24</div>
+            <div class="option">c) Only divisible by 8</div>
+            <div class="option">d) Only divisible by 3</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q16.</div>
+        <div class="question-text">
+            Find the smallest number to be added to 1250 so that 35 divides the sum exactly<br>
+            <span class="hindi">1250 में सबसे छोटी संख्या जोड़ें जिससे 35 योग को पूर्णतः विभाजित कर दे</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 15</div>
+            <div class="option">b) 20</div>
+            <div class="option">c) 25</div>
+            <div class="option">d) 30</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q17.</div>
+        <div class="question-text">
+            What least number must be subtracted from 3500 to get a number exactly divisible by 23?<br>
+            <span class="hindi">3500 में से कम से कम कौन सी संख्या घटाई जानी चाहिए जिससे प्राप्त संख्या 23 से पूर्णतः विभाज्य हो?</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 8</div>
+            <div class="option">b) 6</div>
+            <div class="option">c) 4</div>
+            <div class="option">d) 2</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q18.</div>
+        <div class="question-text">
+            Find the number which is nearest to 2467 and is exactly divisible by 17<br>
+            <span class="hindi">वह संख्या ज्ञात करें जो 2467 के सबसे निकट है और 17 से पूर्णतः विभाज्य है</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 2465</div>
+            <div class="option">b) 2468</div>
+            <div class="option">c) 2470</div>
+            <div class="option">d) 2472</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q19.</div>
+        <div class="question-text">
+            Find the smallest number of four digits which is exactly divisible by 324<br>
+            <span class="hindi">चार अंकों की सबसे छोटी संख्या ज्ञात करें जो 324 से पूर्णतः विभाज्य है</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 1004</div>
+            <div class="option">b) 1008</div>
+            <div class="option">c) 1012</div>
+            <div class="option">d) 1296</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q20.</div>
+        <div class="question-text">
+            Find the greatest number of four digits which is exactly divisible by 73<br>
+            <span class="hindi">चार अंकों की सबसे बड़ी संख्या ज्ञात करें जो 73 से पूर्णतः विभाज्य है</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 9954</div>
+            <div class="option">b) 9964</div>
+            <div class="option">c) 9974</div>
+            <div class="option">d) 9984</div>
+        </div>
+    </div>
+
+    <div class="page-break"></div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q21.</div>
+        <div class="question-text">
+            A number when divided by 156, leaves remainder 29. If the same number is divided by 13, find the remainder<br>
+            <span class="hindi">एक संख्या को 156 से भाग देने पर 29 शेष बचता है। यदि उसी संख्या को 13 से भाग दिया जाए तो शेष ज्ञात करें</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 3</div>
+            <div class="option">b) 7</div>
+            <div class="option">c) 5</div>
+            <div class="option">d) 9</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q22.</div>
+        <div class="question-text">
+            In a division sum, the divisor is twelve times the quotient and four times the remainder. If the remainder is 28, determine the dividend<br>
+            <span class="hindi">एक भाग में, भाजक भागफल का बारह गुना और शेष का चार गुना है। यदि शेष 28 है तो भाज्य ज्ञात करें</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 2156</div>
+            <div class="option">b) 2352</div>
+            <div class="option">c) 2548</div>
+            <div class="option">d) 2744</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q23.</div>
+        <div class="question-text">
+            If four times the larger of two numbers is divided by the smaller one, we get 6 as quotient and 8 as remainder. Also, if five times the smaller number is divided by the larger one, we get 3 as quotient and 2 as remainder. Find the numbers<br>
+            <span class="hindi">यदि दो संख्याओं में से बड़ी का चार गुना छोटी से भाग दिया जाए तो भागफल 6 और शेष 8 आता है। यदि छोटी संख्या का पांच गुना बड़ी से भाग दिया जाए तो भागफल 3 और शेष 2 आता है। संख्याएं ज्ञात करें</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 32 and 20</div>
+            <div class="option">b) 30 and 18</div>
+            <div class="option">c) 28 and 16</div>
+            <div class="option">d) 26 and 14</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q24.</div>
+        <div class="question-text">
+            A number when divided by 8 leaves remainder 5. When the square of the same number is divided by 8, find the remainder<br>
+            <span class="hindi">एक संख्या को 8 से भाग देने पर 5 शेष बचता है। उसी संख्या के वर्ग को 8 से भाग देने पर शेष ज्ञात करें</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 1</div>
+            <div class="option">b) 3</div>
+            <div class="option">c) 5</div>
+            <div class="option">d) 7</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q25.</div>
+        <div class="question-text">
+            Simplify: 234 × 456 + 765 × 456<br>
+            <span class="hindi">सरल करें: 234 × 456 + 765 × 456</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 455544</div>
+            <div class="option">b) 465544</div>
+            <div class="option">c) 475544</div>
+            <div class="option">d) 485544</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q26.</div>
+        <div class="question-text">
+            Evaluate: 892 × 315 - 892 × 115<br>
+            <span class="hindi">मान निकालें: 892 × 315 - 892 × 115</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 168400</div>
+            <div class="option">b) 178400</div>
+            <div class="option">c) 188400</div>
+            <div class="option">d) 198400</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q27.</div>
+        <div class="question-text">
+            Simplify: 2304 × 2304<br>
+            <span class="hindi">सरल करें: 2304 × 2304</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 5308416</div>
+            <div class="option">b) 5318416</div>
+            <div class="option">c) 5328416</div>
+            <div class="option">d) 5308416</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q28.</div>
+        <div class="question-text">
+            Find: 567 × 567 - 433 × 433<br>
+            <span class="hindi">ज्ञात करें: 567 × 567 - 433 × 433</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 133000</div>
+            <div class="option">b) 134000</div>
+            <div class="option">c) 135000</div>
+            <div class="option">d) 136000</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q29.</div>
+        <div class="question-text">
+            Which of the following numbers are prime?<br>
+            <span class="hindi">निम्नलिखित में से कौन सी संख्याएं अभाज्य हैं?</span><br>
+            227, 323, 437, 529
+        </div>
+        <div class="options">
+            <div class="option">a) 227 only</div>
+            <div class="option">b) 227 and 437</div>
+            <div class="option">c) 437 only</div>
+            <div class="option">d) None are prime</div>
+        </div>
+    </div>
+
+    <div class="question">
+        <div class="answer-box"></div>
+        <div class="question-number">Q30.</div>
+        <div class="question-text">
+            If a number leaves remainder 17 when divided by 85, what remainder will it leave when divided by 17?<br>
+            <span class="hindi">यदि कोई संख्या 85 से भाग देने पर 17 शेष छोड़ती है, तो वह 17 से भाग देने पर क्या शेष छोड़ेगी?</span>
+        </div>
+        <div class="options">
+            <div class="option">a) 0</div>
+            <div class="option">b) 5</div>
+            <div class="option">c) 8</div>
+            <div class="option">d) 12</div>
+        </div>
+    </div>
+
+    <div style="text-align: center; margin-top: 30px; font-weight: bold; border-top: 2px solid #000; padding-top: 10px;">
+        END OF PAPER / प्रश्न पत्र समाप्त
+    </div>
 </body>
 </html>
