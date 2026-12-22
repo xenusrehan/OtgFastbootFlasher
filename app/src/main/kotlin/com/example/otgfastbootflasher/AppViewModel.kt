@@ -1022,7 +1022,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         commandRunning = true
         commandCancellable = true
         commandTransferProgress = 0L to image.sizeBytes
-        val avbFlags = VbmetaPatcher.formatFlags(cmd.disableVerity, cmd.disableVerification)
+        val avbFlags = VbmetaPatcher.formatFlags(parsed.disableVerity, parsed.disableVerification)
         val flagPrefix = if (avbFlags.isEmpty()) "" else "$avbFlags "
         val cmdLine = "fastboot ${flagPrefix}flash $part ${image.name}"
         if (commandHistory.firstOrNull() != cmdLine) {
@@ -1046,8 +1046,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                     source = source,
                     maxDownloadBytes = maxDl,
                     fastbootdMode = isFastbootd,
-                    disableVerity = cmd.disableVerity,
-                    disableVerification = cmd.disableVerification,
+                    disableVerity = parsed.disableVerity,
+                    disableVerification = parsed.disableVerification,
                     cancel = CancelSignal { terminalCancelFlag.get() },
                     listener = object : FastbootActivityListener {
                         override fun onInfo(message: String) = postUi { commandOutput += "  (bootloader) $message" }
