@@ -1,9 +1,11 @@
 # OTG Fastboot Flasher
 
 An Android tablet/phone app that talks to a **separate Android device over a USB OTG cable** using the documented Fastboot
-and FastbootD protocols, ADB, a **two-phase Stock ROM Restore planner**, a **Port ROM** flasher for `super.img`
-packages, a distinct **Recovery / ADB Sideload** workflow (`sideload-host`), an opt-in **ADB & Fastboot command
-terminal**, an **ADB debloater** and **in-app updates**. It is a clean-room project guided by the *observable
+and FastbootD protocols, ADB, a **two-phase Stock ROM Restore planner**, a **Port / MediaTek SPFT v6 Scatter ROM**
+flasher (`super.img`, `.bat`/`.sh`, `flash.xml` & `*scatter*.xml`), **native `--disable-verity` / `--disable-verification`
+AVB0 `vbmeta*` patching**, a distinct **Recovery / ADB Sideload** workflow (`sideload-host`), an opt-in **ADB & Fastboot
+command terminal**, an **ADB debloater**, built-in verified profiles (**OnePlus Nord 4** and **Lenovo Idea Tab Pro /
+Xiaoxin Pad Pro 2025 / Moto Pad 60 Pro**) and **in-app updates**. It is a clean-room project guided by the *observable
 behaviour* of a Windows "Fastboot Firmware Flasher" utility; no code from that program is used (its source was never
 recovered).
 
@@ -20,8 +22,8 @@ Current version: see `version.properties` (also shown in Settings and diagnostic
 | Screen | What it is for |
 |---|---|
 | **Dashboard / Connect device / Device information** | USB OTG connection, descriptor-based interface detection, device identity (Bootloader, FastbootD, Recovery), profile matching, update banner. |
-| **Firmware selection** | Pick an OTA `.zip` (with `payload.bin`), a firmware folder, or a Port ROM package; shows SHA-256 values and lets you compare against one you paste. |
-| **Operation plan** | Stock Restore (two phases + optional radio phase), Port ROM flash, Delete data, USB cable test, with pause/resume. |
+| **Firmware selection** | Pick an OTA `.zip` (with `payload.bin`), a firmware folder, a Port ROM package, or an SPFT v6 scatter folder/`.zip` (`image/` + `MT6897_Android_scatter.xml` / `flash.xml`); shows SHA-256 values and optional recovery ZIPs. |
+| **Operation plan** | Stock Restore (two phases + optional radio phase), Port / Scatter ROM flash (with Quick `super.img` ROM switch and `vbmeta*` AVB flag patching), Flash (with per-row `--disable-verity` / `--disable-verification`), Delete data, USB cable test, with pause/resume. |
 | **Recovery / Sideload** | `sideload-host` flashing of recovery-flashable ROM ZIPs with strict package gating. |
 | **Flashing console** | Live progress, per-step results and redacted log. |
 | **Command terminal** | Opt-in Fastboot and ADB command line (see below). |
@@ -43,7 +45,7 @@ written in words.
 | `core/` (Fastboot & FastbootD protocol, command parsers, ADB & `sideload-host`, transition coordinator, safety policies, firmware & `payload.bin` staging, `RestorePlanner`, `PortRomPlanner`, engines) | **Built and tested by GitHub Actions on every push (unit and safety tests under `allWarningsAsErrors = true`; 401 core tests at version 1.4.0, run the test task for the current count).** |
 | `app/` (USB OTG host, SAF import, Compose UI, view model, updater) | **Compiled and signed by GitHub Actions.** The UI code is not covered by unit tests. |
 | Real-device behaviour on the OnePlus Nord 4 **`CPH2661`** (`pineapple` / `OP5E93L1` / `ossi`), reported by the project owner | Custom ROM ADB sideload; 256 MiB USB cable test (32.2 MB/s); full two-phase stock OxygenOS restore across all 15 logical partitions (up to 3.07 GB); FastbootD `userdata`/`metadata` wipe; boot into stock OxygenOS; full official OTA install; **bootloader relock with clean locked-state boot**; ADB debloater (uninstall, disable and restore); in-app update download and install. After a restore, the stock Camera crashed and Play certification failed because zero-filled 4096-byte `my_company`/`my_preload` placeholders could not mount; flashing genuine factory images of both partitions in FastbootD (terminal `fastboot flash`) fixed both. |
-| **Not verified on hardware** | Port ROM mode; the built-in `my_company`/`my_preload` switch (in particular the `my_preload` stub with a **locked** bootloader); flashing images larger than 4 GiB; the terminal flash gate (profile allowlist and override); **`CPH2663`** (Global/EU) and every other phone. |
+| **Not verified on hardware** | Port / MTK Scatter ROM mode; native `--disable-verity` / `--disable-verification` `vbmeta*` patching; the built-in `my_company`/`my_preload` switch (in particular the `my_preload` stub with a **locked** bootloader); flashing images larger than 4 GiB; the terminal flash gate (profile allowlist and override); **`CPH2663`** (Global/EU), **`TB373FU`** (bootloader `getvar all` captured; flashing untested), **`TB375FC`**, **`XT2571-1`**, and every other device. |
 
 Nothing in this repository claims a build, test run or real-device verification that did not happen. Only one phone
 model has ever been tested, by one person, so treat every feature as experimental.
@@ -99,7 +101,7 @@ core/   plain Kotlin/JVM, no Android dependency, unit-tested against fake Fastbo
   transport/   BulkTransport interface (+ exceptions): the only thing the app must implement for USB
   fastboot/    response parser, FastbootClient (strict protocol + logical partitions), identity reader
   device/      DeviceSnapshot, DeviceProfile (+ strict parser), PartitionClasses, DeviceTransitionCoordinator, ProfileMatcher
-  firmware/    ZIP inspection, SHA-256, manifests, FirmwareLoader, PayloadBinExtractor, PayloadPartitionImageSource, RecoveryZipLoader
+  firmware/    ZIP inspection, SHA-256, manifests, MtkScatterParser, VbmetaPatcher, FirmwareLoader, PayloadBinExtractor, PayloadPartitionImageSource, RecoveryZipLoader
   safety/      SafetyPolicy, SideloadSafetyPolicy, IdentityVerifier, models   <- the gatekeepers
   operations/  OperationPlan, RestorePlanner, PortRomPlanner, FastbootScriptParser, OplusLockCheck, OperationEngine, SideloadEngine, reports, state machine
   adb/         ADB framing, AUTH + RSA key, AdbClient, AdbCommandParser, AdbDebloaterCatalog, RecoveryIdentityReader, AdbSideloadClient
@@ -195,6 +197,11 @@ of Stock Restore.
 - Every step still runs through `SafetyPolicy`. **Never lock the bootloader on a Port ROM.** Flashing `super.img`
   replaces the whole `super` partition, including `my_company`/`my_preload`.
 - Image size limit is 32 GiB (`1.3.0`) so a large `super.img` can be selected; flashing over 4 GiB has not been tested on hardware.
+
+## Native AVB `vbmeta*` flag patching & MediaTek Scatter ROM mode (1.8.0 – 1.9.0)
+- **Native `--disable-verity` and `--disable-verification` (`1.8.0`)**: Patches the 256-byte `AVB0` header flags at offset `120..123` (`0x01` / `0x02`) **in memory** right after SHA-256 verification and before `download:` — original `.img` files on storage are never modified. Available as inline chips on `vbmeta*` rows in **Operation plan → Flash**, as a toggle in **Port / Scatter ROM**, and in the **Command terminal** (`fastboot --disable-verity --disable-verification flash vbmeta ...`).
+- **Embedded Lenovo / Moto tablet profile (`1.9.0`)**: Bundles `profiles/lenovo-idea-tab-pro-tb373fu.profile` (`P98300DA1`, `P98300DA2`, `TB373FU`, `TB375FC`, `XT2571-1`) directly into the APK alongside OnePlus Nord 4 (`CPH2661` / `CPH2663`), so users only need to select or auto-match their device with no separate profile file.
+- **MediaTek SPFT v6 Scatter ROM flashing over Fastboot (`1.9.0`)**: `MtkScatterParser` reads `flash.xml` and `*scatter*.xml` manifests (read-only, XXE-hardened) from an extracted ROM folder (depth-2 scan of `image/`, `download_agent/`, `optional/`) or `.zip`, automatically blocks dangerous factory and boot-chain dump partitions (`preloader`, `pgpt`, `nvram`, `nvcfg`, `proinfo`, `efuse`, `tee`, `seccfg`, `lk`, etc.), and offers a **Quick ROM switch (`super.img` only)** toggle plus one-tap **Reboot to Recovery** / **Open Recovery / Sideload** handoff for optional DFE ZIPs.
 
 ## In-app updates (1.4.0)
 Settings and diagnostics, and a banner on the Dashboard, tell you when a newer build exists in the repository's `builds`
