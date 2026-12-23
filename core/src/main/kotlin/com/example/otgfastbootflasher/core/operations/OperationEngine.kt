@@ -332,7 +332,7 @@ class OperationEngine(
                             // The policy has already checked that the profile allows pieces. Plan them BEFORE anything is sent.
                             listener.onPhase(index, "Planning how to send ${image.name} in pieces")
                             val plan = try {
-                                AndroidSparse.plan(image.source, pieceLimit)
+                                AndroidSparse.plan(effectiveSource, pieceLimit)
                             } catch (e: SparseFormatException) {
                                 if (capped && step.imageSize <= maxDownload) null // cannot be split, but it fits in one download: send it whole
                                 else return StepOutcome(step, StepStatus.BLOCKED, "Refused: this image cannot be split safely: ${e.message}",
@@ -344,11 +344,11 @@ class OperationEngine(
                             if (cancel.isCancelled()) return StepOutcome(step, StepStatus.CANCELLED, "Cancelled before sending; nothing was written")
                             if (plan == null) {
                                 listener.onPhase(index, "Sending image to partition '${step.partition}'")
-                                image.source.open().use { client.flashUnchecked(step.partition, step.imageSize, it, cancel, fbListener) }
+                                effectiveSource.open().use { client.flashUnchecked(step.partition, effectiveSource.size, it, cancel, fbListener) }
                             } else {
                                 listener.onPhase(index, "Sending ${image.name} to partition '${step.partition}' in ${plan.pieces.size} pieces")
                                 log?.add("Chunked flash of '${step.partition}': ${plan.pieces.size} pieces of at most $pieceLimit bytes, ${plan.totalBytes} bytes in total" + (if (capped) " (FastbootD piece cap)" else ""))
-                                image.source.open().use { client.flashSparseUnchecked(step.partition, plan, it, cancel, fbListener) }
+                                effectiveSource.open().use { client.flashSparseUnchecked(step.partition, plan, it, cancel, fbListener) }
                             }
                         } else {
                             listener.onPhase(index, "Sending image to partition '${step.partition}'")
