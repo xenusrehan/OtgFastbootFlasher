@@ -1,5 +1,6 @@
 package com.example.otgfastbootflasher.core.firmware
 
+import com.example.otgfastbootflasher.core.device.PartitionClasses
 import com.example.otgfastbootflasher.core.fastboot.FastbootClient
 import java.io.File
 import java.io.IOException
@@ -139,11 +140,8 @@ object FirmwareLoader {
     ): FirmwarePackage {
         val problems = ArrayList<PackageProblem>()
         val compat = parseCompatibility(textFiles, problems)
-        val names = sources.map { it.name.lowercase() }
-        names.groupBy { it }.filter { it.value.size > 1 }.keys.forEach {
-            problems += PackageProblem("Several images are named '$it'; refusing to guess which is meant", blocking = true, entryName = it)
-        }
-        val images = sources.map { hashImage(it, compat.imageHashes[it.name], compat.imagePartitions[it.name], problems, progress) }
+        val hashed = sources.map { hashImage(it, compat.imageHashes[it.name], compat.imagePartitions[it.name], problems, progress) }
+        val images = resolveDuplicateImages(hashed, scatterFiles, problems, fromFolders = kind == PackageKind.DIRECTORY)
         if (images.isEmpty()) problems += PackageProblem("No .img files found", blocking = true)
         val packageHash = if (kind == PackageKind.SINGLE_IMAGE) images.singleOrNull()?.sha256 else null
         return FirmwarePackage(
@@ -191,10 +189,6 @@ object FirmwareLoader {
             }
             images += FirmwareImage(base, entry.size, v.sha256, integrity, source, suggest(base), declared, compat.imagePartitions[base])
         }
-        images.groupBy { it.name.lowercase() }.filter { it.value.size > 1 }.keys.forEach {
-            problems += PackageProblem("Several images are named '$it' in different folders; refusing to guess which is meant", blocking = true, entryName = it)
-        }
-        if (images.isEmpty()) problems += PackageProblem("The archive contains no .img files; it is not a Fastboot image package", blocking = true)
         val ignored = inspection.entries.filter { it.kind == EntryKind.EXECUTABLE_OR_SCRIPT }.map { it.name }
         val pkgHash = try {
             file.inputStream().use { Sha256.digest(it) { d -> progress("Hashing ${file.name}", d, file.length()) }.first }
@@ -214,6 +208,8 @@ object FirmwareLoader {
             .forEach { e ->
                 ZipInspector.readSmallText(file, e, MAX_MTK_XML_BYTES)?.let { scatterFiles[e.name.substringAfterLast('/')] = it }
             }
+        val resolvedImages = resolveDuplicateImages(images, scatterFiles, problems, fromFolders = true)
+        if (resolvedImages.isEmpty()) problems += PackageProblem("The archive contains no .img files; it is not a Fastboot image package", blocking = true)
         val optionalZips = inspection.entries
             .filter { e ->
                 val low = e.name.lowercase()
@@ -224,7 +220,7 @@ object FirmwareLoader {
         return FirmwarePackage(
             kind = PackageKind.ZIP,
             label = file.name,
-            images = images,
+            images = resolvedImages,
             compatibility = compat,
             problems = problems,
             packageSha256 = pkgHash,
@@ -236,6 +232,94 @@ object FirmwareLoader {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /**
+     * Resolves duplicate `.img` basenames across subfolders:
+     * 1. Identical copies (all [Integrity.INTACT] with the same SHA-256) are deduplicated with a non-blocking note.
+     * 2. Conflicting copies of an unused/non-flashable image inside a valid MediaTek scatter ROM package (for example,
+     *    multiple `misc_clearbcb.img` helper files in different subfolders) are excluded with a non-blocking warning
+     *    so they can never be selected or flashed while the real ROM images proceed cleanly.
+     * 3. Any other conflicting duplicate (including any flashable scatter image or non-scatter package) remains blocking.
+     */
+    private fun resolveDuplicateImages(
+        images: List<FirmwareImage>,
+        scatterFiles: Map<String, String>,
+        problems: MutableList<PackageProblem>,
+        fromFolders: Boolean,
+    ): List<FirmwareImage> {
+        val grouped = LinkedHashMap<String, MutableList<FirmwareImage>>()
+        for (img in images) {
+            grouped.getOrPut(img.name.lowercase()) { ArrayList() }.add(img)
+        }
+        if (grouped.values.none { it.size > 1 }) return images
+
+        val scatterSafeImages = collectSafeScatterImageNames(scatterFiles)
+        val out = ArrayList<FirmwareImage>(images.size)
+        for ((lowerName, group) in grouped) {
+            if (group.size == 1) {
+                out += group.first()
+                continue
+            }
+            val hashes = group.map { it.sha256?.lowercase() }.toSet()
+            val allIdenticalIntact = group.all { it.integrity == Integrity.INTACT } &&
+                hashes.size == 1 && hashes.first() != null
+            if (allIdenticalIntact) {
+                out += group.first()
+                problems += PackageProblem(
+                    "Duplicate identical copy of '${group.first().name}' ignored (same SHA-256)",
+                    blocking = false,
+                    entryName = lowerName,
+                )
+                continue
+            }
+            if (scatterSafeImages != null && lowerName !in scatterSafeImages) {
+                problems += PackageProblem(
+                    "Ignored ambiguous unused duplicate '${group.first().name}' (different copies in multiple folders; not a flashable scatter ROM image)",
+                    blocking = false,
+                    entryName = lowerName,
+                )
+                continue
+            }
+            out += group
+            val where = if (fromFolders) " in different folders" else ""
+            problems += PackageProblem(
+                "Several images are named '$lowerName'$where; refusing to guess which is meant",
+                blocking = true,
+                entryName = lowerName,
+            )
+        }
+        return out
+    }
+
+    /**
+     * Returns the set of lowercase image filenames referenced by flashable (non-factory/non-critical) entries in any
+     * valid MTK scatter XML inside [scatterFiles], or `null` if no valid scatter XML is present.
+     */
+    private fun collectSafeScatterImageNames(scatterFiles: Map<String, String>): Set<String>? {
+        if (scatterFiles.isEmpty()) return null
+        var parsedAny = false
+        val names = HashSet<String>()
+        for ((fileName, xmlText) in scatterFiles) {
+            if (!MtkScatterParser.isScatterFileName(fileName)) continue
+            val scatter = MtkScatterParser.parseScatterXml(fileName, xmlText) ?: continue
+            parsedAny = true
+            for (entry in scatter.partitions) {
+                if (!entry.isDownload || entry.fileName.isBlank() || entry.fileName.equals("NONE", ignoreCase = true)) {
+                    continue
+                }
+                val base = PartitionClasses.base(entry.partitionName.lowercase())
+                if (base in MtkScatterParser.NEVER_AUTO_FLASH_BASES || PartitionClasses.isCritical(base)) {
+                    continue
+                }
+                val token = entry.fileName.replace('\\', '/').substringAfterLast('/').lowercase()
+                names += token
+                if (!token.endsWith(".img")) names += "$token.img"
+                names += "$base.img"
+                names += "${entry.partitionName.lowercase()}.img"
+            }
+        }
+        return if (parsedAny) names else null
+    }
 
     private fun parseCompatibility(texts: Map<String, String>, problems: MutableList<PackageProblem>): FirmwareCompatibility {
         texts["otg-manifest.txt"]?.let {

@@ -40,18 +40,7 @@ data class PortRomPlanBundle(
  */
 object PortRomPlanner {
 
-    /**
-     * MediaTek boot-chain, identity, calibration, and low-level firmware partitions that must NEVER be auto-flashed
-     * from an MTK scatter file (especially readback/dump scatters where every partition has `is_download=true`).
-     * `lk` is included here so it can only ever be flashed deliberately via the manual Flash tab.
-     */
-    private val MTK_SCATTER_NEVER_FLASH: Set<String> = setOf(
-        "pgpt", "sgpt", "preloader", "preloader_raw", "efuse", "nvcfg", "nvdata", "nvram",
-        "proinfo", "protect1", "protect2", "persist", "seccfg", "frp", "tee", "gz", "scp",
-        "sspm", "mcupm", "dpm", "spmfw", "pi_img", "cam_vpu1", "cam_vpu2", "cam_vpu3",
-        "md1img", "audio_dsp", "connsys_wifi", "connsys_bt", "connsys_gnss", "boot_para",
-        "expdb", "otp", "sec1", "misc", "para", "lk", "userdata", "metadata",
-    )
+    private val MTK_SCATTER_NEVER_FLASH: Set<String> = MtkScatterParser.NEVER_AUTO_FLASH_BASES
 
     private val SAFE_FLASH_ORDER: List<String> = listOf(
         "vbmeta", "vbmeta_system", "vbmeta_vendor", "dtbo", "boot", "init_boot", "vendor_boot", "recovery", "super",

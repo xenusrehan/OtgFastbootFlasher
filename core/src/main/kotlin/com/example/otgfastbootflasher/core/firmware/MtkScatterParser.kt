@@ -39,6 +39,19 @@ data class MtkScatter(
 object MtkScatterParser {
     private val FORBIDDEN_XML = Regex("<!\\s*(DOCTYPE|ENTITY)\\b", RegexOption.IGNORE_CASE)
 
+    /**
+     * MediaTek boot-chain, identity, calibration, and low-level firmware partition base names that must NEVER be
+     * auto-flashed from an MTK scatter file (especially readback/dump scatters where every partition has
+     * `is_download=true`). `lk` is included here so it can only ever be flashed deliberately via the manual Flash tab.
+     */
+    val NEVER_AUTO_FLASH_BASES: Set<String> = setOf(
+        "pgpt", "sgpt", "preloader", "preloader_raw", "efuse", "nvcfg", "nvdata", "nvram",
+        "proinfo", "protect1", "protect2", "persist", "seccfg", "frp", "tee", "gz", "scp",
+        "sspm", "mcupm", "dpm", "spmfw", "pi_img", "cam_vpu1", "cam_vpu2", "cam_vpu3",
+        "md1img", "audio_dsp", "connsys_wifi", "connsys_bt", "connsys_gnss", "boot_para",
+        "expdb", "otp", "sec1", "misc", "para", "lk", "userdata", "metadata",
+    )
+
     fun isFlashXmlFileName(name: String): Boolean =
         name.substringAfterLast('/').equals("flash.xml", ignoreCase = true)
 

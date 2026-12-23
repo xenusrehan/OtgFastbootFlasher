@@ -3,6 +3,7 @@ package com.example.otgfastbootflasher.core.firmware
 import com.example.otgfastbootflasher.core.device.DeviceProfile
 import com.example.otgfastbootflasher.core.device.DeviceProfileParser
 import com.example.otgfastbootflasher.core.device.ProfileMatcher
+import com.example.otgfastbootflasher.core.operations.OperationPlan
 import com.example.otgfastbootflasher.core.operations.OperationStep
 import com.example.otgfastbootflasher.core.operations.PortRomPlanner
 import org.junit.Assert.assertEquals
@@ -170,5 +171,105 @@ class MtkScatterAndTabProfileTest {
         assertTrue(quick.blockingProblems.toString(), quick.isReady)
         val quickFlashes = quick.plan.steps.filterIsInstance<OperationStep.Flash>()
         assertEquals(listOf("super"), quickFlashes.map { it.partition })
+    }
+
+    @Test
+    fun duplicateIdenticalImagesAreDeduplicatedWithoutBlocking() {
+        val dir = tmp.newFolder("dup_same")
+        val sub = File(dir, "extra").also { it.mkdirs() }
+        val bytes = ByteArray(4096) { 9 }
+        File(dir, "boot.img").writeBytes(bytes)
+        File(sub, "boot.img").writeBytes(bytes)
+
+        val pkg = FirmwareLoader.loadDirectory(dir)
+        assertFalse(pkg.problems.toString(), pkg.hasBlockingProblems)
+        assertEquals(listOf("boot.img"), pkg.images.map { it.name })
+        assertTrue(pkg.problems.any { !it.blocking && it.message.contains("same SHA-256") })
+    }
+
+    @Test
+    fun unusedConflictingDuplicateInMtkScatterRomDoesNotBlockFlashing() {
+        val tab = tabProfile()
+        val romDir = tmp.newFolder("mtk_rom_dup_unused")
+        val imageDir = File(romDir, "image").also { it.mkdirs() }
+        val extraDir = File(romDir, "efuse").also { it.mkdirs() }
+
+        File(imageDir, "vbmeta.img").writeBytes(ByteArray(4096) { 1 })
+        File(imageDir, "boot.img").writeBytes(ByteArray(4096) { 2 })
+        File(imageDir, "super.img").writeBytes(ByteArray(8192) { 3 })
+        // Two different misc_clearbcb.img files in separate folders (as seen in Lenovo/Moto SPFT v6 ROMs).
+        File(imageDir, "misc_clearbcb.img").writeBytes(ByteArray(4096) { 10 })
+        File(extraDir, "misc_clearbcb.img").writeBytes(ByteArray(4096) { 11 })
+
+        File(imageDir, "MT6897_Android_scatter.xml").writeText(
+            """
+            <?xml version="1.0" encoding="utf-8"?>
+            <root>
+              <storage_type name="UFS">
+                <partition_index name="SYS0"><partition_name>misc</partition_name><file_name>misc_clearbcb.img</file_name><is_download>true</is_download></partition_index>
+                <partition_index name="SYS1"><partition_name>vbmeta_a</partition_name><file_name>vbmeta.img</file_name><is_download>true</is_download></partition_index>
+                <partition_index name="SYS2"><partition_name>boot_a</partition_name><file_name>boot.img</file_name><is_download>true</is_download></partition_index>
+                <partition_index name="SYS3"><partition_name>super</partition_name><file_name>super.img</file_name><is_download>true</is_download></partition_index>
+              </storage_type>
+            </root>
+            """.trimIndent(),
+        )
+
+        val pkg = FirmwareLoader.loadDirectory(romDir)
+        assertFalse(pkg.problems.toString(), pkg.hasBlockingProblems)
+        assertNull(pkg.image("misc_clearbcb.img"))
+        assertTrue(pkg.problems.any { !it.blocking && it.message.contains("misc_clearbcb.img") })
+
+        val bundle = PortRomPlanner.build(pkg, tab, currentSlot = "a")
+        assertTrue(bundle.blockingProblems.toString(), bundle.isReady)
+        val parts = bundle.plan.steps.filterIsInstance<OperationStep.Flash>().map { it.partition }
+        assertEquals(listOf("vbmeta_a", "boot_a", "super"), parts)
+    }
+
+    @Test
+    fun conflictingDuplicateOfFlashableScatterImageStillBlocks() {
+        val romDir = tmp.newFolder("mtk_rom_dup_boot")
+        val imageDir = File(romDir, "image").also { it.mkdirs() }
+        val altDir = File(romDir, "alt").also { it.mkdirs() }
+
+        File(imageDir, "boot.img").writeBytes(ByteArray(4096) { 1 })
+        File(altDir, "boot.img").writeBytes(ByteArray(4096) { 2 })
+        File(imageDir, "MT6897_Android_scatter.xml").writeText(
+            """
+            <?xml version="1.0" encoding="utf-8"?>
+            <root>
+              <storage_type name="UFS">
+                <partition_index name="SYS1"><partition_name>boot_a</partition_name><file_name>boot.img</file_name><is_download>true</is_download></partition_index>
+              </storage_type>
+            </root>
+            """.trimIndent(),
+        )
+
+        val pkg = FirmwareLoader.loadDirectory(romDir)
+        assertTrue(pkg.hasBlockingProblems)
+        assertTrue(pkg.problems.any { it.blocking && it.message.contains("boot.img") })
+    }
+
+    @Test
+    fun operationPlanRejectsAvbDisableFlagsOnNonVbmetaPartition() {
+        val dummyHash = "a".repeat(64)
+        val invalid = OperationPlan.create(
+            steps = listOf(
+                OperationStep.Flash("boot_a", "boot.img", 4096L, dummyHash, disableVerity = true, disableVerification = false),
+            ),
+            profileId = "lenovo-idea-tab-pro-tb373fu",
+            packageLabel = "test",
+        )
+        assertFalse(invalid.isExecutable)
+        assertTrue(invalid.problems.any { it.contains("vbmeta*") })
+
+        val valid = OperationPlan.create(
+            steps = listOf(
+                OperationStep.Flash("vbmeta_a", "vbmeta.img", 4096L, dummyHash, disableVerity = true, disableVerification = true),
+            ),
+            profileId = "lenovo-idea-tab-pro-tb373fu",
+            packageLabel = "test",
+        )
+        assertTrue(valid.problems.toString(), valid.isExecutable)
     }
 }

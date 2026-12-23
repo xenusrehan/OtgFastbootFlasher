@@ -150,6 +150,9 @@ class OperationPlan private constructor(
             if (it.imageSize <= 0) out += "Flash of '${it.partition}' has no image size"
             if (!Hex.isSha256(it.imageSha256)) out += "Flash of '${it.partition}' has no valid image hash"
             if (it.partition.lowercase() in GENERIC_ERASE_NAMES) out += "'${it.partition}' is not a real partition name"
+            if ((it.disableVerity || it.disableVerification) && !VbmetaPatcher.isVbmetaPartition(it.partition)) {
+                out += "AVB disable-verity/disable-verification flags are only valid on vbmeta* partitions (not '${it.partition}')"
+            }
         }
         deletes.forEach {
             if (!FastbootClient.isValidPartitionName(it.partition) || it.partition.lowercase() in GENERIC_ERASE_NAMES) {
