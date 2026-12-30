@@ -275,9 +275,19 @@ object AndroidSparse {
     }
 
     internal fun skipFully(input: InputStream, count: Long) {
+        if (count <= 0L) return
         var left = count
-        val scratch = ByteArray(64 * 1024)
-        while (left > 0) {
+        // Use fast O(1) seeking when supported by the underlying stream (e.g. FileInputStream / SAF), leaving the
+        // final byte to read() so truncated files are still detected even if skip() seeks past EOF.
+        while (left > 1L) {
+            // A pipe-backed stream (some document providers) cannot seek and may throw; read through it instead.
+            val skipped = try { input.skip(left - 1L) } catch (_: java.io.IOException) { 0L }
+            if (skipped <= 0L) break
+            left -= skipped
+        }
+        if (left <= 0L) return
+        val scratch = ByteArray(minOf(left, 256L * 1024L).toInt())
+        while (left > 0L) {
             val r = input.read(scratch, 0, minOf(scratch.size.toLong(), left).toInt())
             if (r < 0) throw SparseFormatException("Image ended unexpectedly")
             left -= r

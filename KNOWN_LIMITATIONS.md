@@ -6,6 +6,7 @@ Verified end-to-end on physical hardware by the project owner (OnePlus Nord 4 `C
 - Custom ROM **ADB Sideload** (`sideload-host`) in Recovery.
 - **256 MiB USB Cable Test** (`FastbootClient.linkTest`: 32.2 MB/s average, 29.6 MB/s slowest in `ossi` FastbootD).
 - **Full two-phase Stock OxygenOS Restore** (Phase 1 physical boot/AVB/recovery + Phase 2 FastbootD `SuperSpace` / `-cow` cleanup and all 15 logical partitions via 16 KiB-buffered 64 MiB sparse chunking, including `system_a` 792 MB, `my_product_a` 2.81 GB, and `my_stock_a` 3.07 GB).
+- **Not yet re-verified on hardware (1.10.0):** the app now sends USB data in blocks of up to 256 KiB. The restore above was verified with 16 KiB blocks. Run **Test cable now** in both bootloader and FastbootD before relying on it.
 - **Delete data** (`erase:userdata` + `erase:metadata` in FastbootD) and clean boot into stock OxygenOS.
 - **Direct Fastboot bootloader commands & bootloader relocking** (`fastboot flashing lock` after installing a full official OxygenOS OTA, booting cleanly into locked-state stock OxygenOS 16).
 - **ADB debloater** (project owner, own phone): works as described; uninstall, disable and restore were each tested.

@@ -14,6 +14,10 @@ import com.example.otgfastbootflasher.core.firmware.SparsePieceStream
 import com.example.otgfastbootflasher.core.firmware.SparsePlan
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** Checked between download chunks. Once a `flash:`/`erase:` command has been sent there is no safe way to stop. */
 fun interface CancelSignal {
@@ -91,9 +95,9 @@ class FastbootClient(
     data class Config(
         val commandTimeoutMs: Int = 5_000,
         val longCommandTimeoutMs: Int = 120_000,
-        /** Per USB write call (16 KiB). A healthy link finishes in milliseconds; 20 s only tolerates a phone that is briefly busy. */
+        /** Per USB write call (up to 256 KiB). A healthy link finishes in milliseconds; 20 s only tolerates a phone that is briefly busy. */
         val writeTimeoutMs: Int = 20_000,
-        val downloadChunkBytes: Int = 16 * 1024,
+        val downloadChunkBytes: Int = 256 * 1024,
         val maxInfoMessages: Int = 100_000,
     ) {
         init {
@@ -309,6 +313,7 @@ class FastbootClient(
         requirePartitionName(partition)
         val dl = downloadUnchecked(size, source, cancel, listener)
         if (dl is FastbootResult.Failed) return dl
+        checkNotCancelledBeforeFlash(cancel, size)
         listener.onPointOfNoReturn()
         return execute("flash:$partition", config.longCommandTimeoutMs, listener)
     }
@@ -344,13 +349,26 @@ class FastbootClient(
                 throw annotateTransport(e, "during $label")
             }
             if (dl is FastbootResult.Failed) return partial(i, label, dl, infos)
-            if (i == 0) listener.onPointOfNoReturn()
+            if (i == 0) {
+                checkNotCancelledBeforeFlash(signal, piece.size)
+                listener.onPointOfNoReturn()
+            }
             val fl = execute("flash:$partition", config.longCommandTimeoutMs, listener)
             if (fl is FastbootResult.Failed) return partial(i, label, fl, infos)
             infos += fl.infos
             done += piece.size
         }
         return FastbootResult.Okay("flashed in ${plan.pieces.size} pieces", infos)
+    }
+
+    /**
+     * The chunk loop only looks at [cancel] before each chunk, so a Cancel pressed while the last (or only) chunk was in
+     * flight would otherwise be ignored. This is the last moment at which stopping still leaves the partition untouched.
+     */
+    private fun checkNotCancelledBeforeFlash(cancel: CancelSignal, size: Long) {
+        if (cancel.isCancelled()) {
+            throw FastbootCancelledException("Cancelled after $size bytes were sent; nothing was flashed. Reconnect the device before continuing")
+        }
     }
 
     private fun partial(index: Int, label: String, failed: FastbootResult.Failed, infos: List<String>): FastbootResult.Failed {
@@ -433,34 +451,157 @@ class FastbootClient(
             }
             if (infos.size > config.maxInfoMessages) throw FastbootProtocolException("Too many INFO messages")
         }
-        val buf = ByteArray(config.downloadChunkBytes)
+        val chunkBytes = config.downloadChunkBytes
+        if (size <= chunkBytes.toLong() * 2L) {
+            streamDownloadDirect(size, source, cancel, listener, chunkBytes)
+        } else {
+            streamDownloadPipelined(size, source, cancel, listener, chunkBytes)
+        }
+        return awaitFinal(config.longCommandTimeoutMs, listener, infos)
+    }
+
+    private fun streamDownloadDirect(
+        size: Long,
+        source: InputStream,
+        cancel: CancelSignal,
+        listener: FastbootActivityListener,
+        chunkBytes: Int,
+    ) {
+        val buf = ByteArray(chunkBytes)
         var sent = 0L
+        var lastReportedAtMs = System.currentTimeMillis()
+        var lastReportedBytes = 0L
         listener.onTransfer(0, size)
         while (sent < size) {
             if (cancel.isCancelled()) {
                 throw FastbootCancelledException("Download cancelled after $sent of $size bytes; reconnect the device before continuing")
             }
             val want = minOf(buf.size.toLong(), size - sent).toInt()
-            var filled = 0
-            while (filled < want) {
-                val n = try {
-                    source.read(buf, filled, want - filled)
-                } catch (e: IOException) {
-                    throw IOException("Could not read the image after ${sent + filled} of $size bytes: ${e.message}", e)
-                }
-                if (n < 0) throw IOException("Image ended after ${sent + filled} of $size bytes (file shorter than announced)")
-                if (n == 0) continue
-                filled += n
-            }
+            readExactChunk(source, buf, want, sent, size)
             try {
-                transport.write(buf, 0, filled, config.writeTimeoutMs)
+                transport.write(buf, 0, want, config.writeTimeoutMs)
             } catch (e: TransportException) {
                 throw annotateTransport(e, "at $sent of $size bytes")
             }
-            sent += filled
-            listener.onTransfer(sent, size)
+            sent += want
+            val now = System.currentTimeMillis()
+            if (sent == size || now - lastReportedAtMs >= PROGRESS_INTERVAL_MS || sent - lastReportedBytes >= PROGRESS_STEP_BYTES) {
+                listener.onTransfer(sent, size)
+                lastReportedAtMs = now
+                lastReportedBytes = sent
+            }
         }
-        return awaitFinal(config.longCommandTimeoutMs, listener, infos)
+    }
+
+    /**
+     * Overlaps storage/SAF/ZIP reads with USB bulk writes using a bounded pool of recycled buffers so the USB pipe
+     * stays saturated on large transfers (e.g. `super.img`) without extra GC pressure.
+     */
+    private fun streamDownloadPipelined(
+        size: Long,
+        source: InputStream,
+        cancel: CancelSignal,
+        listener: FastbootActivityListener,
+        chunkBytes: Int,
+    ) {
+        class FilledChunk(val buf: ByteArray, val length: Int)
+
+        val emptyPool = ArrayBlockingQueue<ByteArray>(PIPELINE_BUFFERS)
+        val readyQueue = ArrayBlockingQueue<FilledChunk>(PIPELINE_BUFFERS)
+        repeat(PIPELINE_BUFFERS) { emptyPool.put(ByteArray(chunkBytes)) }
+
+        val stop = AtomicBoolean(false)
+        val readerError = AtomicReference<Throwable?>(null)
+        val reader = Thread({
+            var readTotal = 0L
+            try {
+                while (readTotal < size && !stop.get() && !cancel.isCancelled()) {
+                    val buf = emptyPool.poll(50, TimeUnit.MILLISECONDS) ?: continue
+                    val want = minOf(buf.size.toLong(), size - readTotal).toInt()
+                    readExactChunk(source, buf, want, readTotal, size)
+                    readTotal += want
+                    val item = FilledChunk(buf, want)
+                    while (!stop.get()) {
+                        if (readyQueue.offer(item, 50, TimeUnit.MILLISECONDS)) break
+                    }
+                }
+            } catch (t: Throwable) {
+                if (!stop.get()) readerError.compareAndSet(null, t)
+            }
+        }, "otg-fastboot-readahead").apply {
+            isDaemon = true
+            start()
+        }
+
+        var sent = 0L
+        var lastReportedAtMs = System.currentTimeMillis()
+        var lastReportedBytes = 0L
+        listener.onTransfer(0, size)
+        try {
+            while (sent < size) {
+                if (cancel.isCancelled()) {
+                    throw FastbootCancelledException("Download cancelled after $sent of $size bytes; reconnect the device before continuing")
+                }
+                val item = readyQueue.poll(50, TimeUnit.MILLISECONDS)
+                if (item == null) {
+                    readerError.get()?.let { rethrowReaderError(it) }
+                    if (!reader.isAlive) {
+                        readerError.get()?.let { rethrowReaderError(it) }
+                        if (cancel.isCancelled()) {
+                            throw FastbootCancelledException("Download cancelled after $sent of $size bytes; reconnect the device before continuing")
+                        }
+                        throw IOException("Image reader stopped unexpectedly after $sent of $size bytes")
+                    }
+                    continue
+                }
+                try {
+                    transport.write(item.buf, 0, item.length, config.writeTimeoutMs)
+                } catch (e: TransportException) {
+                    throw annotateTransport(e, "at $sent of $size bytes")
+                } finally {
+                    emptyPool.offer(item.buf)
+                }
+                sent += item.length
+                val now = System.currentTimeMillis()
+                if (sent == size || now - lastReportedAtMs >= PROGRESS_INTERVAL_MS || sent - lastReportedBytes >= PROGRESS_STEP_BYTES) {
+                    listener.onTransfer(sent, size)
+                    lastReportedAtMs = now
+                    lastReportedBytes = sent
+                }
+            }
+        } finally {
+            stop.set(true)
+            readyQueue.clear()
+            reader.interrupt()
+            try {
+                reader.join(2_000)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+
+    private fun readExactChunk(source: InputStream, buf: ByteArray, want: Int, baseOffset: Long, totalSize: Long) {
+        var filled = 0
+        while (filled < want) {
+            val n = try {
+                source.read(buf, filled, want - filled)
+            } catch (e: IOException) {
+                throw IOException("Could not read the image after ${baseOffset + filled} of $totalSize bytes: ${e.message}", e)
+            }
+            if (n < 0) throw IOException("Image ended after ${baseOffset + filled} of $totalSize bytes (file shorter than announced)")
+            if (n == 0) continue
+            filled += n
+        }
+    }
+
+    private fun rethrowReaderError(t: Throwable): Nothing {
+        when (t) {
+            is IOException -> throw t
+            is RuntimeException -> throw t
+            is Error -> throw t
+            else -> throw IOException("Image read failed: ${t.message}", t)
+        }
     }
 
     private fun annotateTransport(e: TransportException, detail: String): TransportException {
@@ -532,6 +673,9 @@ class FastbootClient(
 
     companion object {
         const val MAX_COMMAND_BYTES = 64
+        private const val PIPELINE_BUFFERS = 4
+        private const val PROGRESS_INTERVAL_MS = 80L
+        private const val PROGRESS_STEP_BYTES = 1L shl 20
         /** A fastbootd `getvar:all` lists hundreds of lines; this bounds how many are discarded after a protocol error. */
         private const val MAX_DRAIN_PACKETS = 5_000
         private val VAR_NAME = Regex("[A-Za-z0-9_.:\\-]{1,48}")
