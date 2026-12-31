@@ -22,8 +22,8 @@ class FastbootTransferOptimizationTest {
     @Rule @JvmField val tmp = TemporaryFolder()
 
     @Test
-    fun defaultDownloadChunkSizeIs256KiB() {
-        assertEquals(256 * 1024, FastbootClient.Config().downloadChunkBytes)
+    fun defaultDownloadChunkSizeIs16KiB() {
+        assertEquals(16 * 1024, FastbootClient.Config().downloadChunkBytes)
     }
 
     @Test

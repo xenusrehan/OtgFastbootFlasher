@@ -97,7 +97,7 @@ class FastbootClient(
         val longCommandTimeoutMs: Int = 120_000,
         /** Per USB write call (up to 256 KiB). A healthy link finishes in milliseconds; 20 s only tolerates a phone that is briefly busy. */
         val writeTimeoutMs: Int = 20_000,
-        val downloadChunkBytes: Int = 256 * 1024,
+        val downloadChunkBytes: Int = 16 * 1024,
         val maxInfoMessages: Int = 100_000,
     ) {
         init {
